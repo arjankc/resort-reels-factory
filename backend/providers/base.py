@@ -73,5 +73,6 @@ class AIProvider(ABC):
         *,
         audio_start_sec: float | None = None,
         template_id: str | None = None,
+        brand_id: str | None = None,
     ) -> EditDecisionList:
         """Generate a beat-aligned, validated EditDecisionList."""

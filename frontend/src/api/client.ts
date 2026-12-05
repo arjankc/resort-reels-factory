@@ -97,6 +97,7 @@ export const api = {
     target_duration: 15 | 30;
     provider?: ProviderId;
     template_id?: string;
+    brand_id?: string | null;
   }): Promise<EditDecisionList> {
     return handleJson(
       await fetch('/api/generate-edl', {

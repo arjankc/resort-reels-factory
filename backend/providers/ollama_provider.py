@@ -26,7 +26,8 @@ from backend.schemas import (
     MediaType,
     utc_now,
 )
-from backend.services.edl_service import get_vibe_config, reconcile_edl_draft
+from backend.brand_loader import format_brand_context
+from backend.services.edl_service import reconcile_edl_draft, resolve_creative_direction
 
 
 def _extract_json_text(raw: str) -> str:
@@ -158,13 +159,20 @@ class OllamaProvider(AIProvider):
             "You are analyzing 3 keyframes (beginning, middle, end) from a hospitality/resort B-roll video clip.\n"
             f"Clip duration is {duration_sec:.2f} seconds.\n"
             "Respond ONLY with valid JSON matching the requested schema:\n"
-            "- scene_tag: one of pool, mountain_view, dining, food, room_tour, bonfire, nature, architecture, spa, activity, people, sunset, other\n"
-            "- mood: concise mood word/phrase\n"
+            "- scene_tag: one of pool, mountain_view, dining, food, room_view, bonfire, nature, architecture, spa, activity, people, sunset, other "
+            "(routing label only — pick the closest match)\n"
+            "- mood: 3-8 word atmosphere phrase combining lighting + energy + place feel "
+            "(e.g. 'warm dusk courtyard under string lights'). NEVER a single word like serene/cozy/calm.\n"
             "- camera_motion: one of static, pan, tilt, tracking, handheld, drone, zoom, unknown\n"
-            "- hook_score: integer 1..10\n"
-            f"- best_segment_start: float >= 0 and < best_segment_end <= {duration_sec:.2f}\n"
-            "- text_safe_zone: top, center, or bottom\n"
-            "- visual_summary: factual description of visible elements only (never invent amenities or dishes).\n"
+            "- hook_score: integer 1..10 for opening/retention power "
+            "(faces, motion, contrast, wow scenery, food close-ups score higher; flat empty rooms lower)\n"
+            f"- best_segment_start: float >= 0 and < best_segment_end <= {duration_sec:.2f} "
+            "(prefer the punchiest 1.5-3.5s window)\n"
+            "- text_safe_zone: top, center, or bottom (clean negative space for overlays)\n"
+            "- visual_summary: 2-3 factual sentences (aim 120-320 chars) covering "
+            "(1) primary subject and materials, (2) setting and light, "
+            "(3) people/activity or camera motion if visible. "
+            "Never invent amenities, dish names, or locations not clearly visible.\n"
         )
 
         payload = {
@@ -263,10 +271,16 @@ class OllamaProvider(AIProvider):
         target_duration: int,
         *,
         template_id: str | None = None,
+        brand_id: str | None = None,
+        audio_start_sec: float | None = None,
     ) -> EditDecisionList:
+        del audio_start_sec  # reserved for future timeline offsets
         await self._require_model(self.settings.ollama_text_model)
         base_url = self.settings.ollama_base_url.rstrip("/")
-        norm_vibe, vibe_cfg = get_vibe_config(vibe)
+        norm_vibe, vibe_cfg, brand = resolve_creative_direction(
+            vibe, brand_id=brand_id, settings=self.settings
+        )
+        brand_section = format_brand_context(brand)
 
         clips_payload = [
             {
@@ -289,6 +303,7 @@ class OllamaProvider(AIProvider):
             f"You are an expert short-form hospitality editor making a VIRAL {target_duration}s 9:16 Reel.\n"
             f"Selected Vibe: {norm_vibe}\n"
             f"Creative Direction: {vibe_cfg['guidance']}\n"
+            f"{brand_section}"
             f"Audio Track: bpm={audio.bpm}, mood={audio.mood}, drop_timestamp={audio.drop_timestamp}, "
             f"candidate_cut_timestamps={cuts_in_window}\n\n"
             f"Available Clips (use exact clip_hash values):\n{json.dumps(clips_payload, indent=2)}\n\n"
@@ -358,4 +373,5 @@ class OllamaProvider(AIProvider):
             provider="ollama",
             model=self.settings.ollama_text_model,
             settings=self.settings,
+            brand_id=brand_id,
         )

@@ -25,7 +25,8 @@ from backend.schemas import (
     MediaType,
     utc_now,
 )
-from backend.services.edl_service import get_vibe_config, reconcile_edl_draft
+from backend.brand_loader import format_brand_context
+from backend.services.edl_service import reconcile_edl_draft, resolve_creative_direction
 from backend.services.usage_service import GeminiUsageService, extract_sdk_usage
 
 logger = logging.getLogger(__name__)
@@ -129,13 +130,17 @@ class GeminiProvider(AIProvider):
                         "Analyze this hospitality/resort image for short-form 9:16 video editing (Ken Burns effect).\n"
                         f"Virtual clip duration is {duration_sec:.2f} seconds.\n"
                         "Rules:\n"
-                        "1. Describe ONLY what is visibly present.\n"
-                        "2. Pick the closest scene_tag.\n"
-                        "3. Rate hook_score 1-10 for OPENING power: faces/people, motion feel, contrast, "
+                        "1. Describe ONLY what is visibly present. Never invent amenities or dish names.\n"
+                        "2. Pick the closest scene_tag (routing label only).\n"
+                        "3. mood: 3-8 word atmosphere phrase (lighting + energy + place feel). "
+                        "Never a single word like serene/cozy/calm.\n"
+                        "4. visual_summary: 2-3 factual sentences (120-320 chars) covering subject/materials, "
+                        "setting/light, and people/activity if visible.\n"
+                        "5. Rate hook_score 1-10 for OPENING power: faces/people, motion feel, contrast, "
                         "wow scenery, food close-ups score higher; flat empty rooms score lower.\n"
-                        f"4. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
+                        f"6. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
                         "with best_segment_end > best_segment_start (prefer a 1.5-3s punchiest crop).\n"
-                        "5. Pick text_safe_zone ('top', 'center', or 'bottom') with clean negative space.\n"
+                        "7. Pick text_safe_zone ('top', 'center', or 'bottom') with clean negative space.\n"
                     )
                 ]
                 
@@ -170,13 +175,18 @@ class GeminiProvider(AIProvider):
                     "Rules:\n"
                     "1. Describe ONLY what is visibly present. Never invent amenities, menu items, or locations "
                     "(e.g., do not call a pool an 'infinity pool' unless clearly visible).\n"
-                    "2. Pick the closest scene_tag from the allowed enum.\n"
-                    "3. Rate hook_score 1-10 for FIRST-FRAME retention power: motion, faces/people, strong "
+                    "2. Pick the closest scene_tag from the allowed enum (routing label only).\n"
+                    "3. mood: 3-8 word atmosphere phrase combining lighting + energy + place feel "
+                    "(e.g. 'soft morning mist over hillside decks'). NEVER a single word like serene/cozy/calm.\n"
+                    "4. visual_summary: 2-3 factual sentences (120-320 chars) covering "
+                    "(1) primary subject and materials, (2) setting and light, "
+                    "(3) people/activity or camera motion if visible.\n"
+                    "5. Rate hook_score 1-10 for FIRST-FRAME retention power: motion, faces/people, strong "
                     "contrast, unique angles, food close-ups, dramatic scenery = high; static empty rooms = low.\n"
-                    f"4. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
+                    f"6. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
                     "with best_segment_end > best_segment_start — pick the punchiest 1.5-3.5s window "
                     "(not the whole clip unless it is already short).\n"
-                    "5. Pick text_safe_zone ('top', 'center', or 'bottom') where overlay text stays legible "
+                    "7. Pick text_safe_zone ('top', 'center', or 'bottom') where overlay text stays legible "
                     "over clean negative space (avoid busy faces/skylines when possible).\n"
                 )
 
@@ -315,10 +325,16 @@ class GeminiProvider(AIProvider):
         target_duration: int,
         *,
         template_id: str | None = None,
+        brand_id: str | None = None,
+        audio_start_sec: float | None = None,
     ) -> EditDecisionList:
+        del audio_start_sec
         self._enforce_budget()
         client = self._require_client()
-        norm_vibe, vibe_cfg = get_vibe_config(vibe)
+        norm_vibe, vibe_cfg, brand = resolve_creative_direction(
+            vibe, brand_id=brand_id, settings=self.settings
+        )
+        brand_section = format_brand_context(brand)
         asset_hashes = [c.clip_hash for c in clips] + [audio.audio_hash]
 
         clips_payload = [
@@ -344,6 +360,7 @@ class GeminiProvider(AIProvider):
             f"(TikTok/Instagram Reels pacing).\n"
             f"Selected Vibe: {norm_vibe}\n"
             f"Creative Direction: {vibe_cfg['guidance']}\n"
+            f"{brand_section}"
             f"Audio Track: bpm={audio.bpm}, mood={audio.mood}, energy={audio.energy_profile}, "
             f"drop_timestamp={audio.drop_timestamp}, candidate_cut_timestamps={cuts_in_window}\n\n"
             f"Available Clips (use exact clip_hash values):\n{json.dumps(clips_payload, indent=2)}\n\n"
@@ -447,4 +464,5 @@ class GeminiProvider(AIProvider):
             provider="gemini",
             model=self.settings.gemini_model,
             settings=self.settings,
+            brand_id=brand_id,
         )

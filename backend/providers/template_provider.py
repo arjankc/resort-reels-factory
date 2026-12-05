@@ -26,7 +26,7 @@ from backend.services.edl_service import (
     build_beat_grid,
     check_vibe_scene_notes,
     clamp_segment_to_clip,
-    get_vibe_config,
+    resolve_creative_direction,
 )
 
 # Offline transition patterns only; story copy lives in edl_service.VIBE_DIRECTIONS.
@@ -167,10 +167,16 @@ class TemplateProvider(AIProvider):
         *,
         audio_start_sec: float | None = None,
         template_id: str | None = None,
+        brand_id: str | None = None,
     ) -> EditDecisionList:
-        norm_vibe, vibe_cfg = get_vibe_config(vibe)
-        transitions = BUILTIN_TRANSITIONS.get(norm_vibe, BUILTIN_TRANSITIONS["POV: Hidden Luxury Escape"])
-        preferred_scenes: list[str] = vibe_cfg["preferred_scenes"]
+        norm_vibe, vibe_cfg, _brand = resolve_creative_direction(
+            vibe, brand_id=brand_id, settings=self.settings
+        )
+        transitions = BUILTIN_TRANSITIONS.get(
+            norm_vibe,
+            list(vibe_cfg.get("default_transitions") or BUILTIN_TRANSITIONS["POV: Hidden Luxury Escape"]),
+        )
+        preferred_scenes: list[str] = list(vibe_cfg.get("preferred_scenes") or [])
 
         source_template: EditDecisionList | None = None
         if template_id:

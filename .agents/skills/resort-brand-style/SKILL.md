@@ -9,19 +9,19 @@ description: Hospitality brand tone, overlay copy, captions, and visual consiste
 
 Support **multiple** hospitality businesses. Do not hardcode one property into general creative logic.
 
-## Brand profiles (optional)
+## Brand profiles (local)
 
-Suggested directory: `data/brands/<slug>.json` (Git-ignored contents; keep `.gitkeep`).
+Directory: `data/brands/<slug>/` (Git-ignored contents; keep `data/brands/.gitkeep`).
 
-Optional fields:
+| File | Role |
+|------|------|
+| `profile.json` | Identity, `prompt_block`, campaigns, avoid/prefer language |
+| `MASTER_BRIEF.md` | Full brief for deep creative sessions |
+| `README.md` | Load order and safeguards |
 
-- resort_name, location, target_audience
-- positioning, personality
-- approved_vocabulary / restricted_vocabulary
-- colors, preferred fonts
-- caption_tone, hashtag_preferences, cta_preferences
-- text_overlay_guidelines
-- logo / asset references (paths only — never invent logos)
+When the user names a property (e.g. Treebones / Lakuri), load that slug first. Default slug for this workspace when mentioned: `treebones`.
+
+Runtime: Studio sends `brand_id` on `POST /api/generate-edl`. Backend merges brand campaigns into vibe resolution via `backend/brand_loader.py` + `resolve_creative_direction`.
 
 If no profile exists, use **neutral hospitality defaults**.
 
@@ -30,8 +30,15 @@ If no profile exists, use **neutral hospitality defaults**.
 - Reflect footage only (`visual_summary` / visible frames)
 - No invented amenities, prices, awards, or offers
 - Concise, natural language — avoid generic AI promo fluff
-- Moderate hashtags; match vibe tone
+- Moderate hashtags; match vibe / brand campaign tone
 - Overlays: 2–5 words; never taxonomy tags alone
+- Prefer brand `prefer_vocabulary`; never use `avoid_phrases`
+
+## Treebones (when pack present)
+
+- Positioning: Nature + Relaxed Luxury · line: Nature, at your pace.
+- Prioritize day-visit walk-in framing unless the campaign is overnight/glamping.
+- Historical buffet prices/vouchers in the brief are **not current**.
 
 ## Visual consistency
 

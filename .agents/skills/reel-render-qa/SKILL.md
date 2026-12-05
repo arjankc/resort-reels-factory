@@ -42,6 +42,8 @@ Do **not** claim you “listened” if only probe/waveform stats were used.
 
 Evaluate hook strength, coherence, pacing vs vibe, ending, publishing suitability.
 
+When a brand pack was used (`data/brands/<slug>/`), also check brand fit: banned fluff phrases, unsupported amenity/price claims, day-visit clarity if that was the objective, overlays that are taxonomy-only.
+
 Separate **critical technical defects** from subjective creative notes.
 
 ## Output report

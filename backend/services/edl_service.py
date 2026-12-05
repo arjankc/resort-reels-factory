@@ -5,6 +5,12 @@ from __future__ import annotations
 import re
 from uuid import uuid4
 
+from backend.brand_loader import (
+    BrandProfile,
+    campaign_as_vibe_cfg,
+    format_brand_context,
+    load_brand,
+)
 from backend.config import Settings, get_settings
 from backend.schemas import (
     SUGGESTED_SCENE_TAGS,
@@ -142,8 +148,42 @@ def get_vibe_config(vibe: str) -> tuple[str, dict]:
     """Return normalized vibe name and creative direction metadata."""
     norm = normalize_vibe(vibe)
     if norm in VIBE_DIRECTIONS:
-        return norm, VIBE_DIRECTIONS[norm]
-    return norm, VIBE_DIRECTIONS["POV: Hidden Luxury Escape"]
+        return norm, dict(VIBE_DIRECTIONS[norm])
+    return norm, dict(VIBE_DIRECTIONS["POV: Hidden Luxury Escape"])
+
+
+def resolve_creative_direction(
+    vibe: str,
+    brand_id: str | None = None,
+    settings: Settings | None = None,
+) -> tuple[str, dict, BrandProfile | None]:
+    """Resolve vibe config, optionally merging a local brand pack campaign + prompt block."""
+    brand = load_brand(brand_id, settings)
+    cleaned = vibe.strip()
+    if brand:
+        for campaign in brand.campaigns:
+            if campaign.name.lower() == cleaned.lower():
+                vibe_cfg = campaign_as_vibe_cfg(campaign)
+                guidance = str(vibe_cfg.get("guidance") or "").rstrip()
+                brand_block = format_brand_context(brand)
+                if brand_block:
+                    vibe_cfg["guidance"] = f"{guidance}\n\n{brand_block}".strip()
+                vibe_cfg["brand_prompt_block"] = brand.prompt_block
+                vibe_cfg["avoid_phrases"] = list(brand.avoid_phrases)
+                if not vibe_cfg.get("hashtags") and brand.hashtag_preferences:
+                    vibe_cfg["hashtags"] = list(brand.hashtag_preferences[:8])
+                return campaign.name, vibe_cfg, brand
+
+    norm, vibe_cfg = get_vibe_config(vibe)
+    vibe_cfg = dict(vibe_cfg)
+    if brand:
+        brand_block = format_brand_context(brand)
+        guidance = str(vibe_cfg.get("guidance") or "").rstrip()
+        if brand_block:
+            vibe_cfg["guidance"] = f"{guidance}\n\n{brand_block}".strip()
+        vibe_cfg["brand_prompt_block"] = brand.prompt_block
+        vibe_cfg["avoid_phrases"] = list(brand.avoid_phrases)
+    return norm, vibe_cfg, brand
 
 
 def _normalize_overlay_key(text: str) -> str:
@@ -195,6 +235,14 @@ def is_weak_hook_caption(text: str, *, forbidden: frozenset[str]) -> bool:
     return False
 
 
+def _contains_avoid_phrase(text: str, avoid_phrases: list[str]) -> bool:
+    """True when copy includes a brand-banned fluff phrase."""
+    if not text or not avoid_phrases:
+        return False
+    lowered = text.lower()
+    return any(phrase.lower() in lowered for phrase in avoid_phrases if phrase and phrase.strip())
+
+
 def sanitize_story_copy(
     *,
     segments: list[EDLSegment],
@@ -206,6 +254,7 @@ def sanitize_story_copy(
 ) -> tuple[list[EDLSegment], str, str, list[str]]:
     """Replace taxonomy/one-word overlays and weak hooks with vibe-native story phrases."""
     forbidden = _taxonomy_forbidden_keys(clips)
+    avoid_phrases = [str(p) for p in (vibe_cfg.get("avoid_phrases") or []) if str(p).strip()]
     recipe_overlays: list[str] = list(vibe_cfg.get("overlays") or [])
     fallback_hook = str(vibe_cfg.get("hook_caption") or "POV: You found your quiet escape")
     fallback_social = str(vibe_cfg.get("social_caption") or social_post_caption)
@@ -222,6 +271,12 @@ def sanitize_story_copy(
         phrase_idx += 1
         return phrase
 
+    def needs_story_fix(text: str) -> bool:
+        return (
+            is_weak_overlay_text(text, forbidden=forbidden)
+            or _contains_avoid_phrase(text, avoid_phrases)
+        )
+
     sanitized: list[EDLSegment] = []
     for idx, seg in enumerate(segments):
         overlay = seg.overlay_text.strip()
@@ -229,10 +284,18 @@ def sanitize_story_copy(
 
         if idx == 0:
             # Opener must always carry a punchy story line.
-            if is_weak_overlay_text(overlay, forbidden=forbidden) or not overlay:
-                if recipe_slot and recipe_slot.strip() and not is_weak_overlay_text(recipe_slot, forbidden=forbidden):
+            if needs_story_fix(overlay) or not overlay:
+                if (
+                    recipe_slot
+                    and recipe_slot.strip()
+                    and not needs_story_fix(recipe_slot)
+                ):
                     overlay = recipe_slot.strip()
-                elif hook_caption.strip() and not is_weak_hook_caption(hook_caption, forbidden=forbidden):
+                elif (
+                    hook_caption.strip()
+                    and not is_weak_hook_caption(hook_caption, forbidden=forbidden)
+                    and not _contains_avoid_phrase(hook_caption, avoid_phrases)
+                ):
                     overlay = hook_caption.strip()[:48]
                 else:
                     overlay = next_phrase()
@@ -240,8 +303,10 @@ def sanitize_story_copy(
             # Preserve sparse filler pattern from vibe recipe.
             overlay = ""
         else:
-            if is_weak_overlay_text(overlay, forbidden=forbidden):
-                if recipe_slot and recipe_slot.strip():
+            if needs_story_fix(overlay):
+                if recipe_slot and recipe_slot.strip() and not needs_story_fix(recipe_slot):
+                    overlay = recipe_slot.strip()
+                elif recipe_slot and recipe_slot.strip():
                     overlay = recipe_slot.strip()
                 else:
                     # Alternate empty filler vs story phrase for slots beyond the recipe.
@@ -250,11 +315,18 @@ def sanitize_story_copy(
         sanitized.append(seg.model_copy(update={"overlay_text": overlay}))
 
     hook = hook_caption.strip()
-    if is_weak_hook_caption(hook, forbidden=forbidden):
+    if (
+        is_weak_hook_caption(hook, forbidden=forbidden)
+        or _contains_avoid_phrase(hook, avoid_phrases)
+    ):
         hook = fallback_hook
 
     social = social_post_caption.strip()
-    if not social or is_weak_hook_caption(social, forbidden=forbidden):
+    if (
+        not social
+        or is_weak_hook_caption(social, forbidden=forbidden)
+        or _contains_avoid_phrase(social, avoid_phrases)
+    ):
         social = fallback_social
 
     tags = [t.strip() for t in hashtags if t and t.strip()]
@@ -378,10 +450,11 @@ def reconcile_edl_draft(
     model: str | None,
     settings: Settings | None = None,
     extra_notes: list[str] | None = None,
+    brand_id: str | None = None,
 ) -> EditDecisionList:
     """Validate an AI-generated EDLDraft against real clip bounds, beats, and target duration."""
     cfg = settings or get_settings()
-    norm_vibe, vibe_cfg = get_vibe_config(vibe)
+    norm_vibe, vibe_cfg, _brand = resolve_creative_direction(vibe, brand_id=brand_id, settings=cfg)
     clips_by_hash = {c.clip_hash: c for c in clips}
     ranked_clips = sorted(clips, key=lambda c: c.hook_score, reverse=True)
 

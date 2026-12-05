@@ -445,10 +445,11 @@ class GenerateEDLRequest(BaseModel):
     clip_hashes: list[str] = Field(min_length=1)
     audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
     audio_start_sec: float | None = None
-    vibe: str = Field(min_length=1, max_length=100)
+    vibe: str = Field(min_length=1, max_length=120)
     target_duration: Literal[15, 30] = 15
     provider: ProviderId | None = None
     template_id: str | None = None
+    brand_id: str | None = Field(default=None, max_length=64)
 
 
 class ManualTagRequest(BaseModel):

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type {
   AudioBeatMap,
+  BrandSummary,
   ClipItem,
   ClipManifest,
   EDLSegment,
@@ -28,6 +29,8 @@ interface StoryboardEditorProps {
   edl: EditDecisionList | null;
   templates: EditDecisionList[];
   vibe: string;
+  brandId: string;
+  availableBrands: BrandSummary[];
   targetDuration: 15 | 30;
   providerOverride: ProviderId | '';
   selectedTemplateId: string;
@@ -35,6 +38,7 @@ interface StoryboardEditorProps {
   isSavingTemplate: boolean;
   generateError: string | null;
   onChangeVibe: (vibe: string) => void;
+  onChangeBrandId: (brandId: string) => void;
   onChangeDuration: (duration: 15 | 30) => void;
   onChangeProviderOverride: (provider: ProviderId | '') => void;
   onChangeTemplateId: (templateId: string) => void;
@@ -50,6 +54,8 @@ export function StoryboardEditor({
   edl,
   templates,
   vibe,
+  brandId,
+  availableBrands,
   targetDuration,
   providerOverride,
   selectedTemplateId,
@@ -57,6 +63,7 @@ export function StoryboardEditor({
   isSavingTemplate,
   generateError,
   onChangeVibe,
+  onChangeBrandId,
   onChangeDuration,
   onChangeProviderOverride,
   onChangeTemplateId,
@@ -66,6 +73,15 @@ export function StoryboardEditor({
 }: StoryboardEditorProps) {
   const [saveName, setSaveName] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  const activeBrand = availableBrands.find((b) => b.slug === brandId);
+  const vibeOptions = activeBrand?.campaigns?.length
+    ? activeBrand.campaigns.map((name) => ({
+        id: name,
+        label: name.replace(/^Treebones:\s*/i, ''),
+        subtitle: activeBrand.brand_line || activeBrand.resort_name,
+      }))
+    : [...VIBE_PRESETS];
 
   const clipsByHash: Record<string, ClipManifest> = {};
   const thumbsByHash: Record<string, string | null> = {};
@@ -167,9 +183,31 @@ export function StoryboardEditor({
           )}
         </div>
 
-        {/* Vibe Preset Grid */}
+        {availableBrands.length > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <label className="text-[11px] font-medium uppercase tracking-wide text-zinc-500" htmlFor="brand-select">
+              Brand
+            </label>
+            <select
+              id="brand-select"
+              value={brandId}
+              onChange={(e) => onChangeBrandId(e.target.value)}
+              className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200"
+            >
+              <option value="">Generic hospitality</option>
+              {availableBrands.map((b) => (
+                <option key={b.slug} value={b.slug}>
+                  {b.resort_name}
+                  {b.brand_line ? ` — ${b.brand_line}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Vibe / campaign preset grid */}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {VIBE_PRESETS.map((preset) => {
+          {vibeOptions.map((preset) => {
             const active = vibe === preset.id;
             return (
               <button

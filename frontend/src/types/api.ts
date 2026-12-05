@@ -188,6 +188,14 @@ export interface HealthResponse {
   gemini_usage_today?: DailyGeminiUsageSummary;
 }
 
+export interface BrandSummary {
+  slug: string;
+  resort_name: string;
+  brand_line?: string;
+  positioning?: string;
+  campaigns: string[];
+}
+
 export interface SettingsResponse {
   active_provider: ProviderId;
   active_providers?: ActiveProviderId[];
@@ -205,6 +213,7 @@ export interface SettingsResponse {
   cache_schema_version: number;
   analysis_version: number;
   available_vibes: string[];
+  available_brands?: BrandSummary[];
 }
 
 export interface RenderJobRecord {

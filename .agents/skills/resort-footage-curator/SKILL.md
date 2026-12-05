@@ -19,8 +19,11 @@ Organize real media for Resort Reels Factory without inventing amenities or re-r
 | Thumbnails | `data/uploads/thumbnails/` (via `/api/media/thumbnails/{hash}`) |
 | Health / stats | `GET /api/health`, `GET /api/library` |
 | Schemas | `backend/schemas.py` (`ClipManifest`) |
+| Brand packs (optional) | `data/brands/<slug>/profile.json` — pillars/campaigns guide shortlists; never invent missing scenes |
 
 SHA-256 identity is authoritative. Prefer cached manifests over guessing.
+
+When a brand campaign is active (e.g. Treebones day-visit), prefer clips whose `scene_tag` / `visual_summary` fit that pillar. Do not invent amenities to fill a pillar.
 
 ## Workflow
 

@@ -219,6 +219,7 @@ describe('Resort Reels Factory Studio UI', () => {
               cache_schema_version: 1,
               analysis_version: 1,
               available_vibes: ['POV: Hidden Luxury Escape'],
+              available_brands: [],
             }),
             { status: 200 },
           );

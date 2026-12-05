@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
+from backend.brand_loader import list_brands
 from backend.cache_store import CacheStore, validate_safe_id, validate_sha256
 from backend.config import ACTIVE_PROVIDERS, Settings, get_settings
 from backend.jobs import JobManager
@@ -140,6 +141,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "providers": providers,
             "stats": state.cache_store.summary_counts(),
             "gemini_usage_today": usage_report.today.model_dump(mode="json"),
+            "available_brands": list_brands(state.settings),
+            "available_vibes": list(VIBE_PRESETS),
         }
 
     @app.get("/api/settings")
@@ -162,6 +165,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "cache_schema_version": s.cache_schema_version,
             "analysis_version": s.analysis_version,
             "available_vibes": list(VIBE_PRESETS),
+            "available_brands": list_brands(state.settings),
         }
 
     @app.get("/api/usage", response_model=GeminiUsageReport)
@@ -306,6 +310,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 vibe=payload.vibe,
                 target_duration=payload.target_duration,
                 template_id=payload.template_id,
+                brand_id=payload.brand_id,
             )
         except ProviderError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

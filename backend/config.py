@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     # Application & Cache
     max_upload_size_mb: int = Field(default=500, alias="MAX_UPLOAD_SIZE_MB")
     cache_schema_version: int = Field(default=1, alias="CACHE_SCHEMA_VERSION")
-    analysis_version: int = Field(default=1, alias="ANALYSIS_VERSION")
+    analysis_version: int = Field(default=2, alias="ANALYSIS_VERSION")
     data_dir: str = Field(default="data", alias="DATA_DIR")
 
     @property

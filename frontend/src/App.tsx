@@ -28,6 +28,7 @@ export function StudioApp() {
   const [audioCacheHit, setAudioCacheHit] = useState(false);
 
   const [vibe, setVibe] = useState<string>('POV: Hidden Luxury Escape');
+  const [brandId, setBrandId] = useState<string>('');
   const [targetDuration, setTargetDuration] = useState<15 | 30>(15);
   const [providerOverride, setProviderOverride] = useState<ProviderId | ''>('');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
@@ -192,6 +193,19 @@ export function StudioApp() {
     onError: (err: Error) => setAudioUploadError(err.message),
   });
 
+  const availableBrands = settingsQuery.data?.available_brands ?? [];
+
+  useEffect(() => {
+    if (brandId || availableBrands.length === 0) return;
+    const treebones = availableBrands.find((b) => b.slug === 'treebones');
+    if (treebones) {
+      setBrandId(treebones.slug);
+      if (treebones.campaigns.length > 0) {
+        setVibe(treebones.campaigns[0]);
+      }
+    }
+  }, [availableBrands, brandId]);
+
   const generateEdlMutation = useMutation({
     mutationFn: () => {
       if (!activeAudio) throw new Error('Upload or select an audio track first');
@@ -202,6 +216,7 @@ export function StudioApp() {
         target_duration: targetDuration,
         provider: providerOverride || undefined,
         template_id: selectedTemplateId || undefined,
+        brand_id: brandId || null,
       });
     },
     onMutate: () => {
@@ -313,6 +328,8 @@ export function StudioApp() {
             edl={activeEdl}
             templates={libraryQuery.data?.templates ?? []}
             vibe={vibe}
+            brandId={brandId}
+            availableBrands={availableBrands}
             targetDuration={targetDuration}
             providerOverride={providerOverride}
             selectedTemplateId={selectedTemplateId}
@@ -320,6 +337,15 @@ export function StudioApp() {
             isSavingTemplate={saveTemplateMutation.isPending}
             generateError={generateError}
             onChangeVibe={setVibe}
+            onChangeBrandId={(next) => {
+              setBrandId(next);
+              const brand = availableBrands.find((b) => b.slug === next);
+              if (brand?.campaigns?.length) {
+                setVibe(brand.campaigns[0]);
+              } else if (!next) {
+                setVibe('POV: Hidden Luxury Escape');
+              }
+            }}
             onChangeDuration={setTargetDuration}
             onChangeProviderOverride={setProviderOverride}
             onChangeTemplateId={setSelectedTemplateId}
