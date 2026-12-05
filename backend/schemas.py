@@ -547,3 +547,204 @@ class GeminiUsageReport(BaseModel):
     history: list[DailyGeminiUsageSummary]
     recent_requests: list[GeminiUsageRecord]
     disclaimer: str = "Local estimate only — not an official Google Cloud / Gemini billing statement."
+
+
+# ---------------------------------------------------------------------------
+# Local media library (Phase 11)
+# ---------------------------------------------------------------------------
+
+MediaKind = Literal["video", "audio", "image"]
+MediaSourceType = Literal["videos", "audio", "images", "mixed"]
+AnalysisStatus = Literal[
+    "not_analyzed",
+    "cached",
+    "analyzing",
+    "analyzed",
+    "failed",
+    "manually_tagged",
+    "unavailable",
+]
+ScanJobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+
+EDITORIAL_TAGS: tuple[str, ...] = (
+    "day_visit",
+    "coffee",
+    "dining",
+    "food",
+    "nature",
+    "mountain_view",
+    "accommodation",
+    "glamping",
+    "room_view",
+    "relaxation",
+    "social_gathering",
+    "hospitality",
+    "event",
+    "breakfast",
+    "sunset",
+    "architecture",
+    "outdoor_experience",
+)
+
+
+class MediaAssetLocation(BaseModel):
+    """One filesystem location for content-identical media."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str = Field(min_length=1, max_length=64)
+    path: str = Field(min_length=1, max_length=1024)
+    file_size_bytes: int = Field(ge=0)
+    modified_at: datetime | None = None
+
+
+class MediaSource(BaseModel):
+    """Approved local directory registered for indexing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=160)
+    root_path: str = Field(min_length=1, max_length=1024)
+    source_type: MediaSourceType = "mixed"
+    enabled: bool = True
+    created_at: datetime = Field(default_factory=utc_now)
+    last_scanned_at: datetime | None = None
+    last_scan_status: str | None = None
+    asset_count: int = Field(default=0, ge=0)
+    scan_errors: list[str] = Field(default_factory=list)
+
+
+class MediaAsset(BaseModel):
+    """Indexed media asset; identity is SHA-256 (asset_id)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    media_type: MediaKind
+    filename: str = Field(min_length=1, max_length=255)
+    relative_path: str = Field(default="", max_length=1024)
+    source_id: str = Field(min_length=1, max_length=64)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    file_size_bytes: int = Field(ge=0)
+    created_at: datetime = Field(default_factory=utc_now)
+    modified_at: datetime | None = None
+    indexed_at: datetime = Field(default_factory=utc_now)
+    available: bool = True
+    thumbnail_path: str | None = None
+    analysis_status: AnalysisStatus = "not_analyzed"
+    user_tags: list[str] = Field(default_factory=list, max_length=40)
+    notes: str = Field(default="", max_length=2000)
+    is_favorite: bool = False
+    locations: list[MediaAssetLocation] = Field(default_factory=list, max_length=32)
+
+    # Video / image technical
+    duration_sec: float | None = Field(default=None, ge=0.0)
+    width: int | None = Field(default=None, gt=0)
+    height: int | None = Field(default=None, gt=0)
+    aspect_ratio: float | None = Field(default=None, gt=0.0)
+    fps: float | None = Field(default=None, gt=0.0)
+    video_codec: str | None = None
+    audio_present: bool | None = None
+    image_format: str | None = None
+
+    # Audio technical
+    sample_rate: int | None = Field(default=None, gt=0)
+    channels: int | None = Field(default=None, gt=0)
+    audio_codec: str | None = None
+    bpm: float | None = Field(default=None, gt=0.0)
+    mood: str | None = Field(default=None, max_length=64)
+
+
+class MediaSourceCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=160)
+    root_path: str = Field(min_length=1, max_length=1024)
+    source_type: MediaSourceType = "mixed"
+    enabled: bool = True
+
+
+class MediaSourceUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    enabled: bool | None = None
+
+
+class MediaAssetUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_tags: list[str] | None = Field(default=None, max_length=40)
+    notes: str | None = Field(default=None, max_length=2000)
+    is_favorite: bool | None = None
+
+
+class BatchTagsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_ids: list[str] = Field(min_length=1, max_length=500)
+    add_tags: list[str] = Field(default_factory=list, max_length=40)
+    remove_tags: list[str] = Field(default_factory=list, max_length=40)
+    is_favorite: bool | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class LibraryScanJob(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: str = Field(min_length=1, max_length=64)
+    source_id: str | None = None
+    status: ScanJobStatus = "queued"
+    full_verify: bool = False
+    total_candidates: int = 0
+    processed: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    current_filename: str | None = None
+    progress_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    error_summary: list[str] = Field(default_factory=list)
+    message: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class MediaCollection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    collection_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=160)
+    asset_ids: list[str] = Field(default_factory=list, max_length=5000)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class MediaCollectionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=160)
+    asset_ids: list[str] = Field(default_factory=list, max_length=5000)
+
+
+class MediaCollectionUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    add_asset_ids: list[str] = Field(default_factory=list, max_length=5000)
+    remove_asset_ids: list[str] = Field(default_factory=list, max_length=5000)
+
+
+class LibraryStats(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    total_videos: int = 0
+    total_audio: int = 0
+    total_images: int = 0
+    analyzed_assets: int = 0
+    unanalyzed_assets: int = 0
+    unavailable_assets: int = 0
+    favorites: int = 0
+    source_count: int = 0
+    indexed_bytes: int = 0
+    active_scan_jobs: int = 0
+    editorial_tags: list[str] = Field(default_factory=lambda: list(EDITORIAL_TAGS))

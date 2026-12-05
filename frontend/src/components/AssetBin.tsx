@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
 import {
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Film,
-  FolderPlus,
+  FolderOpen,
   Loader2,
   RefreshCw,
   Square,
@@ -22,7 +24,7 @@ interface AssetBinProps {
   onToggleClip: (clipHash: string) => void;
   onInspectClip: (item: ClipItem) => void;
   onReanalyzeClip: (clipHash: string) => void;
-  onOpenLibrary: () => void;
+  onOpenMediaLibrary: () => void;
 }
 
 const STATUS_BADGE_CLASS: Record<ClipAnalysisStatus, string> = {
@@ -43,100 +45,147 @@ export function AssetBin({
   onToggleClip,
   onInspectClip,
   onReanalyzeClip,
-  onOpenLibrary,
+  onOpenMediaLibrary,
 }: AssetBinProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [uploadExpanded, setUploadExpanded] = useState(false);
 
   const handleFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     onUploadFiles(Array.from(fileList));
   };
 
+  const selectedClips = clips.filter((c) => selectedHashes.has(c.manifest.clip_hash));
+
   return (
     <section className="flex flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/60">
-      <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-3">
+      <div className="border-b border-zinc-800/80 px-4 py-3">
         <div className="flex items-center gap-2">
           <Film className="h-4 w-4 text-amber-400" />
-          <h2 className="text-sm font-semibold text-zinc-100">Resort Clips</h2>
-          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">
-            {selectedHashes.size} active
-          </span>
+          <h2 className="text-sm font-semibold text-zinc-100">Storyboard clips</h2>
         </div>
+        <p className="mt-1 text-[11px] text-zinc-500">
+          Pull footage from the Media Library — uploads are optional for one-off files.
+        </p>
         <button
           type="button"
-          onClick={onOpenLibrary}
-          className="inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-800/80 px-2 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
+          onClick={onOpenMediaLibrary}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25"
         >
-          <FolderPlus className="h-3 w-3 text-amber-400" />
-          Cached Library
+          <FolderOpen className="h-4 w-4" />
+          Open Media Library
         </button>
       </div>
 
-      {/* Drag & Drop Clip Upload */}
-      <div className="p-3">
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            handleFiles(e.dataTransfer.files);
-          }}
-          onClick={() => inputRef.current?.click()}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click();
-          }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-3 py-4 text-center transition ${
-            isDragging
-              ? 'border-amber-400 bg-amber-500/10'
-              : 'border-zinc-700 bg-zinc-950/60 hover:border-zinc-600 hover:bg-zinc-950'
-          }`}
-        >
-          <input
-            ref={inputRef}
-            type="file"
-            accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,image/jpeg,image/png,image/webp"
-            multiple
-            className="hidden"
-            aria-label="Upload video clips"
-            onChange={(e) => {
-              handleFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          {isUploading ? (
-            <div className="flex items-center gap-2 text-xs text-amber-300">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Uploading & analyzing clips...
-            </div>
-          ) : (
-            <>
-              <Upload className="mb-1.5 h-5 w-5 text-zinc-400" />
-              <p className="text-xs font-medium text-zinc-200">Drop B-roll clips or click to upload</p>
-              <p className="mt-0.5 text-[11px] text-zinc-500">MP4, MOV, WebM, JPG, PNG · SHA-256 deduplicated</p>
-            </>
-          )}
+      <div className="border-b border-zinc-800/80 px-3 py-2">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+            Selected for reel ({selectedClips.length})
+          </span>
         </div>
-
-        {uploadError && (
-          <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-            {uploadError}
+        {selectedClips.length === 0 ? (
+          <p className="rounded-lg border border-zinc-800/70 bg-zinc-950/50 px-3 py-2 text-center text-[11px] text-zinc-500">
+            No clips selected — add assets from the Media Library.
+          </p>
+        ) : (
+          <div className="max-h-36 space-y-1.5 overflow-y-auto">
+            {selectedClips.map((item) => (
+              <div
+                key={item.manifest.clip_hash}
+                className="flex items-center gap-2 rounded border border-zinc-800 bg-zinc-950/60 px-2 py-1.5"
+              >
+                <button type="button" onClick={() => onToggleClip(item.manifest.clip_hash)} className="text-amber-400">
+                  <CheckSquare className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-200">{item.manifest.filename}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>
 
-      {/* Clip Cards */}
-      <div className="max-h-[430px] space-y-2 overflow-y-auto px-3 pb-3">
-        {clips.length === 0 ? (
-          <div className="rounded-lg border border-zinc-800/70 bg-zinc-950/50 p-4 text-center text-xs text-zinc-500">
-            No clips loaded yet. Upload raw resort B-roll or load previously analyzed clips from the Cached Library.
+      <div className="px-3 pt-2">
+        <button
+          type="button"
+          onClick={() => setUploadExpanded((v) => !v)}
+          className="flex w-full items-center justify-between rounded-md px-1 py-1 text-[11px] font-medium text-zinc-400 hover:text-zinc-200"
+        >
+          <span className="inline-flex items-center gap-1">
+            <Upload className="h-3 w-3" />
+            Direct upload (secondary)
+          </span>
+          {uploadExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+
+      {uploadExpanded && (
+        <div className="p-3 pt-1">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFiles(e.dataTransfer.files);
+            }}
+            onClick={() => inputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click();
+            }}
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-3 py-4 text-center transition ${
+              isDragging
+                ? 'border-amber-400 bg-amber-500/10'
+                : 'border-zinc-700 bg-zinc-950/60 hover:border-zinc-600 hover:bg-zinc-950'
+            }`}
+          >
+            <input
+              ref={inputRef}
+              type="file"
+              accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,image/jpeg,image/png,image/webp"
+              multiple
+              className="hidden"
+              aria-label="Upload video clips"
+              onChange={(e) => {
+                handleFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            {isUploading ? (
+              <div className="flex items-center gap-2 text-xs text-amber-300">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Uploading & analyzing clips...
+              </div>
+            ) : (
+              <>
+                <Upload className="mb-1.5 h-5 w-5 text-zinc-400" />
+                <p className="text-xs font-medium text-zinc-200">Drop B-roll clips or click to upload</p>
+              </>
+            )}
           </div>
+
+          {uploadError && (
+            <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              {uploadError}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="max-h-[320px] space-y-2 overflow-y-auto px-3 pb-3 pt-2">
+        {clips.length === 0 ? (
+          <button
+            type="button"
+            onClick={onOpenMediaLibrary}
+            className="w-full rounded-lg border border-dashed border-zinc-700 bg-zinc-950/50 p-4 text-center text-xs text-zinc-400 hover:border-amber-500/40 hover:text-amber-200"
+          >
+            Browse indexed resort footage in the Media Library.
+          </button>
         ) : (
           clips.map((item) => {
             const { manifest } = item;
@@ -168,11 +217,6 @@ export function AssetBin({
                     <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 text-[10px] font-mono text-zinc-200">
                       {manifest.duration_sec.toFixed(1)}s
                     </span>
-                    {manifest.media_type === "image" && (
-                      <span className="absolute top-0.5 right-0.5 rounded bg-sky-500/80 px-1 text-[9px] font-bold text-white shadow-sm tracking-wide">
-                        PHOTO
-                      </span>
-                    )}
                   </div>
 
                   <div className="min-w-0 flex-1">
@@ -183,7 +227,6 @@ export function AssetBin({
                       <button
                         type="button"
                         onClick={() => onToggleClip(manifest.clip_hash)}
-                        title={isSelected ? 'Remove from reel selection' : 'Include in reel selection'}
                         className="shrink-0 text-zinc-400 hover:text-amber-400"
                       >
                         {isSelected ? (
@@ -203,47 +246,27 @@ export function AssetBin({
                       <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
                         {manifest.scene_tag}
                       </span>
-                      <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                        Hook {manifest.hook_score}/10
-                      </span>
                     </div>
 
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-                      <span className="truncate" title={manifest.mood}>
-                        {manifest.camera_motion} · {manifest.mood}
-                      </span>
+                      <span className="truncate">{manifest.mood}</span>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => onInspectClip(item)}
                           className="inline-flex items-center gap-0.5 text-zinc-300 hover:text-amber-300"
-                          title="Inspect manifest or add manual tags"
                         >
-                          {status === 'NEEDS ANALYSIS' ? (
-                            <Tag className="h-3 w-3" />
-                          ) : (
-                            <Eye className="h-3 w-3" />
-                          )}
-                          <span>{status === 'NEEDS ANALYSIS' ? 'Tag' : 'Inspect'}</span>
+                          {status === 'NEEDS ANALYSIS' ? <Tag className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
                         </button>
                         <button
                           type="button"
                           onClick={() => onReanalyzeClip(manifest.clip_hash)}
                           className="text-zinc-400 hover:text-sky-300"
-                          title="Re-analyze with active provider"
                         >
                           <RefreshCw className="h-3 w-3" />
                         </button>
                       </div>
                     </div>
-                    {manifest.visual_summary ? (
-                      <p
-                        className="mt-1 line-clamp-2 text-[10px] leading-snug text-zinc-500"
-                        title={manifest.visual_summary}
-                      >
-                        {manifest.visual_summary}
-                      </p>
-                    ) : null}
                   </div>
                 </div>
               </div>

@@ -336,7 +336,7 @@ describe('Resort Reels Factory Studio UI', () => {
     renderWithQuery();
 
     // Hydrates cached clip and audio
-    expect(await screen.findByText('pool_morning.mp4')).toBeInTheDocument();
+    expect((await screen.findAllByText('pool_morning.mp4')).length).toBeGreaterThanOrEqual(1);
     expect(await screen.findByText('tropical_pulse.mp3')).toBeInTheDocument();
     expect(screen.getByText('118 BPM')).toBeInTheDocument();
 
@@ -354,11 +354,12 @@ describe('Resort Reels Factory Studio UI', () => {
     expect(screen.getByText(/1,200 \/ 180/i)).toBeInTheDocument();
     await user.click(screen.getByLabelText('Close Usage Modal'));
 
-    // Upload duplicate clip -> CACHE HIT badge renders (audio + uploaded clip)
+    // Expand secondary upload, then upload duplicate clip -> CACHE HIT badge
+    await user.click(screen.getByRole('button', { name: /direct upload/i }));
     const fileInput = screen.getByLabelText('Upload video clips') as HTMLInputElement;
     const dummyFile = new File(['video-bytes'], 'sunset_dup.mp4', { type: 'video/mp4' });
     await user.upload(fileInput, dummyFile);
-    expect(await screen.findByText('sunset_dup.mp4')).toBeInTheDocument();
+    expect((await screen.findAllByText('sunset_dup.mp4')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('CACHE HIT').length).toBeGreaterThanOrEqual(2);
 
     // Generate EDL
@@ -398,7 +399,7 @@ describe('Resort Reels Factory Studio UI', () => {
     );
 
     renderWithQuery();
-    expect(await screen.findByText('pool_morning.mp4')).toBeInTheDocument();
+    expect((await screen.findAllByText('pool_morning.mp4')).length).toBeGreaterThanOrEqual(1);
     await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
     expect(await screen.findByText(/Ollama server is not reachable/i)).toBeInTheDocument();
   });

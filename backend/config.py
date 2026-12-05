@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     cache_schema_version: int = Field(default=1, alias="CACHE_SCHEMA_VERSION")
     analysis_version: int = Field(default=2, alias="ANALYSIS_VERSION")
     data_dir: str = Field(default="data", alias="DATA_DIR")
+    # Comma-separated absolute roots allowed for media library sources (empty = project root only)
+    media_allowed_roots: str = Field(default="", alias="MEDIA_ALLOWED_ROOTS")
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -119,6 +121,46 @@ class Settings(BaseSettings):
         return self.library_dir / "index.json"
 
     @property
+    def library_sources_path(self) -> Path:
+        return self.library_dir / "sources.json"
+
+    @property
+    def library_assets_dir(self) -> Path:
+        return self.library_dir / "assets"
+
+    @property
+    def library_collections_path(self) -> Path:
+        return self.library_dir / "collections.json"
+
+    @property
+    def library_scan_jobs_dir(self) -> Path:
+        return self.library_dir / "scan_jobs"
+
+    @property
+    def library_analysis_dir(self) -> Path:
+        return self.library_dir / "analysis"
+
+    @property
+    def media_allowed_root_paths(self) -> list[Path]:
+        """Absolute directories that may host registered media sources."""
+        roots: list[Path] = [PROJECT_ROOT.resolve()]
+        for part in self.media_allowed_roots.split(","):
+            raw = part.strip().strip('"')
+            if not raw:
+                continue
+            roots.append(Path(raw).expanduser().resolve())
+        # Dedupe while preserving order
+        seen: set[str] = set()
+        out: list[Path] = []
+        for root in roots:
+            key = str(root).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(root)
+        return out
+
+    @property
     def usage_stats_path(self) -> Path:
         return self.library_dir / "usage_stats.json"
 
@@ -148,6 +190,9 @@ class Settings(BaseSettings):
             self.cache_templates_dir,
             self.cache_archive_dir,
             self.library_dir,
+            self.library_assets_dir,
+            self.library_scan_jobs_dir,
+            self.library_analysis_dir,
             self.thumbnails_dir,
             self.jobs_dir,
             self.outputs_dir,

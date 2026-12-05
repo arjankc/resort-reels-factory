@@ -99,6 +99,11 @@ def atomic_write_text(dest: Path, content: str) -> None:
         raise
 
 
+def atomic_write_json(dest: Path, payload: Any) -> None:
+    """Atomically write a JSON-serializable payload."""
+    atomic_write_text(dest, json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+
+
 def atomic_write_model(dest: Path, model: BaseModel) -> None:
     """Validate/serialize a Pydantic model and atomically persist it as JSON."""
     payload = model.model_dump_json(indent=2)
@@ -396,7 +401,7 @@ class CacheStore:
             resolved = candidate.resolve()
             if self._is_within(resolved, self.settings.uploads_clips_dir.resolve()) and resolved.is_file():
                 return resolved
-        return None
+        return self._resolve_library_asset_file(clip_hash, media_kinds={"video", "image"})
 
     def resolve_audio_file(self, audio_hash: str) -> Path | None:
         """Safely resolve the stored audio path from a verified SHA-256 hash."""
@@ -411,14 +416,54 @@ class CacheStore:
             resolved = candidate.resolve()
             if self._is_within(resolved, self.settings.uploads_audio_dir.resolve()) and resolved.is_file():
                 return resolved
+        return self._resolve_library_asset_file(audio_hash, media_kinds={"audio"})
+
+    def _resolve_library_asset_file(self, asset_id: str, *, media_kinds: set[str]) -> Path | None:
+        """Resolve an indexed library asset path under MEDIA_ALLOWED_ROOTS (no copy)."""
+        asset_json = self.settings.library_assets_dir / f"{asset_id}.json"
+        if not asset_json.is_file():
+            return None
+        try:
+            raw = json.loads(asset_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if str(raw.get("media_type") or "") not in media_kinds:
+            return None
+        allowed = [p.resolve() for p in self.settings.media_allowed_root_paths]
+        for loc in raw.get("locations") or []:
+            try:
+                candidate = Path(str(loc.get("path") or "")).resolve()
+            except OSError:
+                continue
+            if not candidate.is_file():
+                continue
+            if any(self._is_within(candidate, root) for root in allowed):
+                return candidate
         return None
 
     def resolve_thumbnail_file(self, clip_hash: str) -> Path | None:
         """Safely resolve the generated thumbnail path for a clip hash."""
         validate_sha256(clip_hash)
-        candidate = (self.settings.thumbnails_dir / f"{clip_hash}.jpg").resolve()
-        if self._is_within(candidate, self.settings.thumbnails_dir.resolve()) and candidate.is_file():
-            return candidate
+        thumbs_root = self.settings.thumbnails_dir.resolve()
+        candidates = [
+            thumbs_root / f"{clip_hash}.jpg",
+            thumbs_root / "videos" / f"{clip_hash}.jpg",
+            thumbs_root / "images" / f"{clip_hash}.jpg",
+            thumbs_root / "audio" / f"{clip_hash}.jpg",
+        ]
+        asset_json = self.settings.library_assets_dir / f"{clip_hash}.json"
+        if asset_json.is_file():
+            try:
+                raw = json.loads(asset_json.read_text(encoding="utf-8"))
+                rel = raw.get("thumbnail_path")
+                if rel:
+                    candidates.insert(0, (self.settings.data_path / str(rel)).resolve())
+            except (OSError, json.JSONDecodeError):
+                pass
+        for candidate in candidates:
+            resolved = candidate.resolve()
+            if self._is_within(resolved, thumbs_root) and resolved.is_file():
+                return resolved
         return None
 
     def resolve_output_file(self, edl_id: str) -> Path | None:

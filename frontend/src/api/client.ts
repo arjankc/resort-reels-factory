@@ -1,12 +1,26 @@
 import type {
+  AddToStudioResponse,
   AudioUploadResponse,
+  BatchTagsRequest,
   ClipItem,
   ClipManifest,
   EditDecisionList,
   GeminiUsageReport,
   HealthResponse,
   LibraryResponse,
+  LibraryScanJob,
+  LibraryStats,
   ManualTagPayload,
+  MediaAsset,
+  MediaAssetListFilters,
+  MediaAssetListResponse,
+  MediaAssetUpdateRequest,
+  MediaCollection,
+  MediaCollectionCreateRequest,
+  MediaCollectionUpdateRequest,
+  MediaSource,
+  MediaSourceCreateRequest,
+  MediaSourceUpdateRequest,
   ProviderId,
   RenderJobRecord,
   SettingsResponse,
@@ -130,5 +144,139 @@ export const api = {
 
   async getJob(jobId: string): Promise<RenderJobRecord> {
     return handleJson(await fetch(`/api/jobs/${jobId}`));
+  },
+
+  // Phase 11 media library
+  async listMediaSources(): Promise<MediaSource[]> {
+    return handleJson(await fetch('/api/library/sources'));
+  },
+
+  async createMediaSource(payload: MediaSourceCreateRequest): Promise<MediaSource> {
+    return handleJson(
+      await fetch('/api/library/sources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    );
+  },
+
+  async updateMediaSource(sourceId: string, payload: MediaSourceUpdateRequest): Promise<MediaSource> {
+    return handleJson(
+      await fetch(`/api/library/sources/${sourceId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    );
+  },
+
+  async scanMediaSource(sourceId: string, fullVerify = false): Promise<LibraryScanJob> {
+    const params = fullVerify ? '?full_verify=true' : '';
+    return handleJson(await fetch(`/api/library/sources/${sourceId}/scan${params}`, { method: 'POST' }));
+  },
+
+  async scanAllMediaSources(fullVerify = false): Promise<LibraryScanJob> {
+    const params = fullVerify ? '?full_verify=true' : '';
+    return handleJson(await fetch(`/api/library/scan${params}`, { method: 'POST' }));
+  },
+
+  async getLibraryScanJob(jobId: string): Promise<LibraryScanJob> {
+    return handleJson(await fetch(`/api/library/scan-jobs/${jobId}`));
+  },
+
+  async listLibraryAssets(filters?: MediaAssetListFilters): Promise<MediaAssetListResponse> {
+    const params = new URLSearchParams();
+    if (filters?.media_type) params.set('media_type', filters.media_type);
+    if (filters?.source_id) params.set('source_id', filters.source_id);
+    if (filters?.scene_tag) params.set('scene_tag', filters.scene_tag);
+    if (filters?.editorial_tag) params.set('editorial_tag', filters.editorial_tag);
+    if (filters?.analysis_status) params.set('analysis_status', filters.analysis_status);
+    if (filters?.favorite !== undefined) params.set('favorite', String(filters.favorite));
+    if (filters?.q) params.set('q', filters.q);
+    if (filters?.available !== undefined) params.set('available', String(filters.available));
+    if (filters?.offset !== undefined) params.set('offset', String(filters.offset));
+    if (filters?.limit !== undefined) params.set('limit', String(filters.limit));
+    if (filters?.sort) params.set('sort', filters.sort);
+    const qs = params.toString();
+    return handleJson(await fetch(`/api/library/assets${qs ? `?${qs}` : ''}`));
+  },
+
+  async getLibraryAsset(assetId: string): Promise<MediaAsset> {
+    return handleJson(await fetch(`/api/library/assets/${assetId}`));
+  },
+
+  async updateLibraryAsset(assetId: string, payload: MediaAssetUpdateRequest): Promise<MediaAsset> {
+    return handleJson(
+      await fetch(`/api/library/assets/${assetId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    );
+  },
+
+  async batchTagLibraryAssets(payload: BatchTagsRequest): Promise<MediaAsset[]> {
+    return handleJson(
+      await fetch('/api/library/assets/batch-tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    );
+  },
+
+  async analyzeLibraryAsset(assetId: string, provider?: ProviderId): Promise<ClipItem> {
+    const qs = provider ? `?provider=${encodeURIComponent(provider)}` : '';
+    return handleJson(await fetch(`/api/library/assets/${assetId}/analyze${qs}`, { method: 'POST' }));
+  },
+
+  async addLibraryAssetToStudio(assetId: string): Promise<AddToStudioResponse> {
+    return handleJson(await fetch(`/api/library/assets/${assetId}/add-to-studio`, { method: 'POST' }));
+  },
+
+  async getLibraryStats(): Promise<LibraryStats> {
+    return handleJson(await fetch('/api/library/stats'));
+  },
+
+  async listCollections(): Promise<MediaCollection[]> {
+    return handleJson(await fetch('/api/library/collections'));
+  },
+
+  async createCollection(payload: MediaCollectionCreateRequest): Promise<MediaCollection> {
+    return handleJson(
+      await fetch('/api/library/collections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    );
+  },
+
+  async updateCollection(
+    collectionId: string,
+    payload: MediaCollectionUpdateRequest,
+  ): Promise<MediaCollection> {
+    return handleJson(
+      await fetch(`/api/library/collections/${collectionId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    );
+  },
+
+  async deleteCollection(collectionId: string): Promise<void> {
+    const res = await fetch(`/api/library/collections/${collectionId}`, { method: 'DELETE' });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        if (data?.detail) detail = String(data.detail);
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail);
+    }
   },
 };

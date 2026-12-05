@@ -1,15 +1,27 @@
-import { Activity, AlertTriangle, Clapperboard, Database, FolderOpen, Settings, Sparkles, Wifi, WifiOff } from 'lucide-react';
-import type { ActiveProviderId, HealthResponse, ProviderId, UsageAndCacheStats } from '../types/api';
+import {
+  Activity,
+  AlertTriangle,
+  Clapperboard,
+  Database,
+  Film,
+  History,
+  LayoutTemplate,
+  Settings,
+  Sparkles,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import type { ActiveProviderId, AppView, HealthResponse, ProviderId, UsageAndCacheStats } from '../types/api';
 
 interface TopNavProps {
   health: HealthResponse | undefined;
   activeProvider: ProviderId;
   stats: UsageAndCacheStats | undefined;
+  activeView: AppView;
   isSwitchingProvider: boolean;
   onSwitchProvider: (provider: ProviderId) => void;
-  onOpenLibrary: () => void;
+  onChangeView: (view: AppView) => void;
   onOpenUsage: () => void;
-  onOpenSettings: () => void;
 }
 
 const PROVIDER_LABELS: Record<ActiveProviderId, string> = {
@@ -17,6 +29,14 @@ const PROVIDER_LABELS: Record<ActiveProviderId, string> = {
   ollama: 'Ollama (Colab/Local)',
   offline_template: 'Offline Template',
 };
+
+const NAV: { id: AppView; label: string; icon: typeof Clapperboard }[] = [
+  { id: 'studio', label: 'Studio', icon: Clapperboard },
+  { id: 'media-library', label: 'Media Library', icon: Film },
+  { id: 'templates', label: 'Templates', icon: LayoutTemplate },
+  { id: 'render-history', label: 'Render History', icon: History },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
 
 function asActiveProvider(provider: ProviderId): ActiveProviderId {
   if (provider === 'ollama' || provider === 'offline_template' || provider === 'gemini') {
@@ -29,11 +49,11 @@ export function TopNav({
   health,
   activeProvider,
   stats,
+  activeView,
   isSwitchingProvider,
   onSwitchProvider,
-  onOpenLibrary,
+  onChangeView,
   onOpenUsage,
-  onOpenSettings,
 }: TopNavProps) {
   const effectiveProvider = asActiveProvider(activeProvider);
   const providerStatus = health?.providers?.[effectiveProvider];
@@ -55,7 +75,6 @@ export function TopNav({
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-3">
-        {/* Branding */}
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400">
             <Clapperboard className="h-5 w-5" />
@@ -66,7 +85,24 @@ export function TopNav({
           </div>
         </div>
 
-        {/* Live Cache & API Telemetry (derived exclusively from backend stats) */}
+        <nav className="order-3 flex w-full flex-wrap gap-1 md:order-none md:w-auto" aria-label="Main">
+          {NAV.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onChangeView(id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                activeView === id
+                  ? 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/35'
+                  : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
+        </nav>
+
         <div className="hidden flex-wrap items-center gap-2 xl:flex">
           <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
             <Database className="h-3.5 w-3.5 text-emerald-400" />
@@ -81,14 +117,9 @@ export function TopNav({
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
             <span className="font-medium text-zinc-100">{stats?.cache_hits ?? 0}</span>
             <span className="text-zinc-400">Cache Hits</span>
-            <span className="text-zinc-600">·</span>
-            <span className="text-emerald-400">
-              {stats?.gemini_model_requests ?? 0} Cloud · {stats?.ollama_requests ?? 0} Ollama
-            </span>
           </div>
         </div>
 
-        {/* Provider Switcher, Status & Actions */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5">
             <label htmlFor="provider-select" className="text-xs font-medium text-zinc-400">
@@ -144,25 +175,6 @@ export function TopNav({
                 ? `(~$${usageToday.estimated_cost_usd.toFixed(2)})`
                 : `(${usageToday?.request_count ?? 0} req)`}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenLibrary}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
-            Library ({stats?.saved_templates ?? 0})
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Open Settings"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
-          >
-            <Settings className="h-3.5 w-3.5" />
-            Settings
           </button>
         </div>
       </div>

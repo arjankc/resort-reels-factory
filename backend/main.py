@@ -20,12 +20,23 @@ from backend.providers import ProviderError, get_provider
 from backend.renderer import check_renderer_capabilities
 from backend.schemas import (
     AudioUploadResponse,
+    BatchTagsRequest,
     ClipManifest,
     ClipUploadItem,
     EditDecisionList,
     GeminiUsageReport,
     GenerateEDLRequest,
+    LibraryScanJob,
+    LibraryStats,
     ManualTagRequest,
+    MediaAsset,
+    MediaAssetUpdateRequest,
+    MediaCollection,
+    MediaCollectionCreateRequest,
+    MediaCollectionUpdateRequest,
+    MediaSource,
+    MediaSourceCreateRequest,
+    MediaSourceUpdateRequest,
     ProviderId,
     RenderJobRecord,
     SaveTemplateRequest,
@@ -33,6 +44,7 @@ from backend.schemas import (
 )
 from backend.services.asset_service import AssetService
 from backend.services.edl_service import validate_edl_against_clips
+from backend.services.media_library_service import MediaLibraryService
 from backend.services.usage_service import GeminiUsageService
 
 logger = logging.getLogger(__name__)
@@ -58,6 +70,7 @@ class AppState:
         self.usage_service = GeminiUsageService(self.settings)
         self.asset_service = AssetService(settings=self.settings, cache_store=self.cache_store)
         self.job_manager = JobManager(settings=self.settings, cache_store=self.cache_store)
+        self.media_library = MediaLibraryService(settings=self.settings, cache_store=self.cache_store)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -70,6 +83,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if caps.warnings:
             for warn in caps.warnings:
                 logger.warning("Startup capability warning: %s", warn)
+        try:
+            created = state.media_library.ensure_default_sources()
+            if created:
+                logger.info("Registered default media sources: %s", [s.source_id for s in created])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Default media source bootstrap failed: %s", exc)
         yield
 
     app = FastAPI(
@@ -342,7 +361,221 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return saved
 
     # ------------------------------------------------------------------
-    # Library Reconstruction
+    # Local media library (Phase 11)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/library/sources", response_model=list[MediaSource])
+    async def list_media_sources():
+        return state.media_library.list_sources()
+
+    @app.post("/api/library/sources", response_model=MediaSource)
+    async def create_media_source(payload: MediaSourceCreateRequest):
+        try:
+            return state.media_library.register_source(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.patch("/api/library/sources/{source_id}", response_model=MediaSource)
+    async def patch_media_source(source_id: str, payload: MediaSourceUpdateRequest):
+        try:
+            return state.media_library.update_source(source_id, payload)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/library/sources/{source_id}/scan", response_model=LibraryScanJob)
+    async def scan_media_source(source_id: str, full_verify: bool = Query(default=False)):
+        try:
+            return state.media_library.start_scan(source_id=source_id, full_verify=full_verify)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/library/scan", response_model=LibraryScanJob)
+    async def scan_all_media_sources(full_verify: bool = Query(default=False)):
+        try:
+            return state.media_library.start_scan(source_id=None, full_verify=full_verify)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/library/scan-jobs/{job_id}", response_model=LibraryScanJob)
+    async def get_library_scan_job(job_id: str):
+        job = state.media_library.get_scan_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Scan job not found")
+        return job
+
+    @app.get("/api/library/assets")
+    async def list_library_assets(
+        media_type: str | None = Query(default=None),
+        source_id: str | None = Query(default=None),
+        scene_tag: str | None = Query(default=None),
+        editorial_tag: str | None = Query(default=None),
+        analysis_status: str | None = Query(default=None),
+        favorite: bool | None = Query(default=None),
+        q: str | None = Query(default=None),
+        available: bool | None = Query(default=True),
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+        sort: str = Query(default="filename"),
+    ):
+        items, total = state.media_library.list_assets(
+            media_type=media_type,  # type: ignore[arg-type]
+            source_id=source_id,
+            scene_tag=scene_tag,
+            editorial_tag=editorial_tag,
+            analysis_status=analysis_status,  # type: ignore[arg-type]
+            favorite=favorite,
+            q=q,
+            available=available,
+            offset=offset,
+            limit=limit,
+            sort=sort,
+        )
+        return {
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "items": [
+                {
+                    **a.model_dump(mode="json"),
+                    "thumbnail_url": f"/api/library/assets/{a.asset_id}/thumbnail",
+                    "preview_url": f"/api/library/assets/{a.asset_id}/preview",
+                    "clip_manifest": (
+                        state.cache_store.get_cached_clip(a.sha256, current_filename=a.filename).model_dump(
+                            mode="json"
+                        )
+                        if a.media_type in {"video", "image"}
+                        and state.cache_store.get_cached_clip(a.sha256, current_filename=a.filename)
+                        else None
+                    ),
+                }
+                for a in items
+            ],
+        }
+
+    @app.post("/api/library/assets/batch-tags", response_model=list[MediaAsset])
+    async def batch_tag_library_assets(payload: BatchTagsRequest):
+        try:
+            return state.media_library.batch_tags(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/library/assets/{asset_id}", response_model=MediaAsset)
+    async def get_library_asset(asset_id: str):
+        try:
+            validate_sha256(asset_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        asset = state.media_library.get_asset(asset_id)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        return state.media_library.refresh_analysis_status(asset)
+
+    @app.patch("/api/library/assets/{asset_id}", response_model=MediaAsset)
+    async def patch_library_asset(asset_id: str, payload: MediaAssetUpdateRequest):
+        try:
+            validate_sha256(asset_id)
+            return state.media_library.update_asset(asset_id, payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/library/assets/{asset_id}/analyze", response_model=ClipUploadItem)
+    async def analyze_library_asset(asset_id: str, provider: ProviderId | None = Query(default=None)):
+        try:
+            validate_sha256(asset_id)
+            item = state.media_library.materialize_clip_for_studio(asset_id)
+            return await state.asset_service.reanalyze_clip(item.manifest.clip_hash, provider_override=provider)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ProviderError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @app.post("/api/library/assets/{asset_id}/add-to-studio")
+    async def add_library_asset_to_studio(asset_id: str):
+        try:
+            validate_sha256(asset_id)
+            asset = state.media_library.get_asset(asset_id)
+            if asset is None:
+                raise FileNotFoundError("Asset not found")
+            if asset.media_type == "audio":
+                beat = state.media_library.materialize_audio_for_studio(asset_id)
+                return {
+                    "kind": "audio",
+                    "beat_map": beat.model_dump(mode="json"),
+                    "asset_url": f"/api/media/audio/{beat.audio_hash}",
+                }
+            item = state.media_library.materialize_clip_for_studio(asset_id)
+            return {"kind": "clip", "item": item.model_dump(mode="json")}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/library/assets/{asset_id}/thumbnail")
+    async def library_asset_thumbnail(asset_id: str):
+        try:
+            validate_sha256(asset_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        path = state.cache_store.resolve_thumbnail_file(asset_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Thumbnail not found")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/api/library/assets/{asset_id}/preview")
+    async def library_asset_preview(asset_id: str):
+        try:
+            validate_sha256(asset_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        asset = state.media_library.get_asset(asset_id)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        path = state.media_library.resolve_media_path(asset_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Media file unavailable")
+        media_type = None
+        if asset.media_type == "audio":
+            media_type = "audio/mpeg"
+        elif asset.media_type == "image":
+            media_type = "image/jpeg"
+        else:
+            media_type = "video/mp4"
+        return FileResponse(path, media_type=media_type)
+
+    @app.get("/api/library/stats", response_model=LibraryStats)
+    async def library_stats():
+        return state.media_library.stats()
+
+    @app.get("/api/library/collections", response_model=list[MediaCollection])
+    async def list_collections():
+        return state.media_library.list_collections()
+
+    @app.post("/api/library/collections", response_model=MediaCollection)
+    async def create_collection(payload: MediaCollectionCreateRequest):
+        return state.media_library.create_collection(payload)
+
+    @app.patch("/api/library/collections/{collection_id}", response_model=MediaCollection)
+    async def patch_collection(collection_id: str, payload: MediaCollectionUpdateRequest):
+        try:
+            return state.media_library.update_collection(collection_id, payload)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/library/collections/{collection_id}", status_code=204)
+    async def delete_collection(collection_id: str):
+        try:
+            state.media_library.delete_collection(collection_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------------
+    # Library Reconstruction (legacy cached uploads + templates)
     # ------------------------------------------------------------------
 
     @app.get("/api/library")

@@ -4,13 +4,16 @@ import { api } from './api/client';
 import { AssetBin } from './components/AssetBin';
 import { AudioWorkspace } from './components/AudioWorkspace';
 import { ClipInspectorModal } from './components/ClipInspectorModal';
-import { LibraryDrawer } from './components/LibraryDrawer';
+import { MediaLibraryPage } from './components/library/MediaLibraryPage';
+import { RenderHistoryPanel } from './components/library/RenderHistoryPanel';
+import { TemplatesPanel } from './components/library/TemplatesPanel';
 import { PreviewPanel } from './components/PreviewPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { StoryboardEditor } from './components/StoryboardEditor';
 import { TopNav } from './components/TopNav';
 import { UsageBudgetModal } from './components/UsageBudgetModal';
 import type {
+  AppView,
   AudioBeatMap,
   ClipItem,
   EditDecisionList,
@@ -36,7 +39,7 @@ export function StudioApp() {
 
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [inspectingClip, setInspectingClip] = useState<ClipItem | null>(null);
-  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [activeView, setActiveView] = useState<AppView>('studio');
   const [usageOpen, setUsageOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -256,12 +259,19 @@ export function StudioApp() {
     });
   };
 
-  const handleToggleFromLibrary = (item: ClipItem) => {
+  const mergeClipsIntoStudio = (items: ClipItem[]) => {
     setClips((prev) => {
-      const exists = prev.some((c) => c.manifest.clip_hash === item.manifest.clip_hash);
-      return exists ? prev : [item, ...prev];
+      const byHash = new Map(prev.map((c) => [c.manifest.clip_hash, c]));
+      for (const item of items) {
+        byHash.set(item.manifest.clip_hash, item);
+      }
+      return Array.from(byHash.values());
     });
-    toggleClipSelection(item.manifest.clip_hash);
+    setSelectedClipHashes((prev) => {
+      const next = new Set(prev);
+      for (const item of items) next.add(item.manifest.clip_hash);
+      return next;
+    });
   };
 
   const handleLoadTemplate = (tmpl: EditDecisionList) => {
@@ -281,102 +291,134 @@ export function StudioApp() {
     [libraryQuery.data?.stats, healthQuery.data?.stats],
   );
 
+  const changeView = (view: AppView) => {
+    if (view === 'settings') {
+      setSettingsOpen(true);
+      return;
+    }
+    setActiveView(view);
+  };
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       <TopNav
         health={healthQuery.data}
         activeProvider={activeProvider}
         stats={stats}
+        activeView={settingsOpen ? 'settings' : activeView}
         isSwitchingProvider={switchProviderMutation.isPending}
         onSwitchProvider={(provider) => switchProviderMutation.mutate(provider)}
-        onOpenLibrary={() => setLibraryOpen(true)}
+        onChangeView={changeView}
         onOpenUsage={() => setUsageOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main className="mx-auto grid max-w-[1680px] grid-cols-1 gap-4 p-4 lg:grid-cols-12">
-        {/* Left Column: Asset Bin & Audio Workspace */}
-        <div className="space-y-4 lg:col-span-3">
-          <AssetBin
-            clips={clips}
-            selectedHashes={selectedClipHashes}
-            isUploading={uploadClipsMutation.isPending}
-            uploadError={clipUploadError}
-            onUploadFiles={(files) => uploadClipsMutation.mutate(files)}
-            onToggleClip={toggleClipSelection}
-            onInspectClip={(item) => setInspectingClip(item)}
-            onReanalyzeClip={(hash) => reanalyzeMutation.mutate(hash)}
-            onOpenLibrary={() => setLibraryOpen(true)}
-          />
+      {activeView === 'studio' && (
+        <main className="mx-auto grid max-w-[1680px] grid-cols-1 gap-4 p-4 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-3">
+            <AssetBin
+              clips={clips}
+              selectedHashes={selectedClipHashes}
+              isUploading={uploadClipsMutation.isPending}
+              uploadError={clipUploadError}
+              onUploadFiles={(files) => uploadClipsMutation.mutate(files)}
+              onToggleClip={toggleClipSelection}
+              onInspectClip={(item) => setInspectingClip(item)}
+              onReanalyzeClip={(hash) => reanalyzeMutation.mutate(hash)}
+              onOpenMediaLibrary={() => setActiveView('media-library')}
+            />
 
-          <AudioWorkspace
-            audio={activeAudio}
-            audioUrl={activeAudioUrl}
-            audioCacheHit={audioCacheHit}
-            isUploading={uploadAudioMutation.isPending}
-            uploadError={audioUploadError}
-            onUploadAudio={(file) => uploadAudioMutation.mutate(file)}
-          />
-        </div>
+            <AudioWorkspace
+              audio={activeAudio}
+              audioUrl={activeAudioUrl}
+              audioCacheHit={audioCacheHit}
+              isUploading={uploadAudioMutation.isPending}
+              uploadError={audioUploadError}
+              onUploadAudio={(file) => uploadAudioMutation.mutate(file)}
+            />
+          </div>
 
-        {/* Center Column: Storyboard & EDL Editor */}
-        <div className="lg:col-span-6">
-          <StoryboardEditor
-            clips={clips}
-            selectedHashes={selectedClipHashes}
-            audio={activeAudio}
-            edl={activeEdl}
-            templates={libraryQuery.data?.templates ?? []}
-            vibe={vibe}
-            brandId={brandId}
-            availableBrands={availableBrands}
-            targetDuration={targetDuration}
-            providerOverride={providerOverride}
-            selectedTemplateId={selectedTemplateId}
-            isGenerating={generateEdlMutation.isPending}
-            isSavingTemplate={saveTemplateMutation.isPending}
-            generateError={generateError}
-            onChangeVibe={setVibe}
-            onChangeBrandId={(next) => {
-              setBrandId(next);
-              const brand = availableBrands.find((b) => b.slug === next);
-              if (brand?.campaigns?.length) {
-                setVibe(brand.campaigns[0]);
-              } else if (!next) {
-                setVibe('POV: Hidden Luxury Escape');
-              }
-            }}
-            onChangeDuration={setTargetDuration}
-            onChangeProviderOverride={setProviderOverride}
-            onChangeTemplateId={setSelectedTemplateId}
-            onGenerateEdl={() => generateEdlMutation.mutate()}
-            onUpdateEdl={(next) => {
-              setActiveEdl(next);
-              setActiveJobId(null);
-            }}
-            onSaveTemplate={async (name) => {
-              if (activeEdl) {
-                await saveTemplateMutation.mutateAsync({ edl: activeEdl, name });
-              }
-            }}
-          />
-        </div>
+          <div className="lg:col-span-6">
+            <StoryboardEditor
+              clips={clips}
+              selectedHashes={selectedClipHashes}
+              audio={activeAudio}
+              edl={activeEdl}
+              templates={libraryQuery.data?.templates ?? []}
+              vibe={vibe}
+              brandId={brandId}
+              availableBrands={availableBrands}
+              targetDuration={targetDuration}
+              providerOverride={providerOverride}
+              selectedTemplateId={selectedTemplateId}
+              isGenerating={generateEdlMutation.isPending}
+              isSavingTemplate={saveTemplateMutation.isPending}
+              generateError={generateError}
+              onChangeVibe={setVibe}
+              onChangeBrandId={(next) => {
+                setBrandId(next);
+                const brand = availableBrands.find((b) => b.slug === next);
+                if (brand?.campaigns?.length) {
+                  setVibe(brand.campaigns[0]);
+                } else if (!next) {
+                  setVibe('POV: Hidden Luxury Escape');
+                }
+              }}
+              onChangeDuration={setTargetDuration}
+              onChangeProviderOverride={setProviderOverride}
+              onChangeTemplateId={setSelectedTemplateId}
+              onGenerateEdl={() => generateEdlMutation.mutate()}
+              onUpdateEdl={(next) => {
+                setActiveEdl(next);
+                setActiveJobId(null);
+              }}
+              onSaveTemplate={async (name) => {
+                if (activeEdl) {
+                  await saveTemplateMutation.mutateAsync({ edl: activeEdl, name });
+                }
+              }}
+            />
+          </div>
 
-        {/* Right Column: Vertical 9:16 Preview & Export */}
-        <div className="lg:col-span-3">
-          <PreviewPanel
-            edl={activeEdl}
-            clips={clips}
-            audioUrl={activeAudioUrl}
-            renderJob={jobQuery.data ?? null}
-            isStartingRender={startRenderMutation.isPending}
-            renderError={renderError}
-            renderingAvailable={healthQuery.data?.rendering_available ?? true}
-            onStartRender={() => activeEdl && startRenderMutation.mutate(activeEdl)}
-            onUpdateEdl={setActiveEdl}
-          />
-        </div>
-      </main>
+          <div className="lg:col-span-3">
+            <PreviewPanel
+              edl={activeEdl}
+              clips={clips}
+              audioUrl={activeAudioUrl}
+              renderJob={jobQuery.data ?? null}
+              isStartingRender={startRenderMutation.isPending}
+              renderError={renderError}
+              renderingAvailable={healthQuery.data?.rendering_available ?? true}
+              onStartRender={() => activeEdl && startRenderMutation.mutate(activeEdl)}
+              onUpdateEdl={setActiveEdl}
+            />
+          </div>
+        </main>
+      )}
+
+      {activeView === 'media-library' && (
+        <MediaLibraryPage
+          onAddClips={mergeClipsIntoStudio}
+          onAddAudio={(beatMap, assetUrl) => {
+            setActiveAudio(beatMap);
+            setActiveAudioUrl(assetUrl);
+            setAudioCacheHit(true);
+          }}
+          onGoToStudio={() => setActiveView('studio')}
+        />
+      )}
+
+      {activeView === 'templates' && (
+        <TemplatesPanel
+          library={libraryQuery.data}
+          isLoading={libraryQuery.isLoading}
+          onLoadTemplate={handleLoadTemplate}
+          onGoToStudio={() => setActiveView('studio')}
+        />
+      )}
+
+      {activeView === 'render-history' && (
+        <RenderHistoryPanel library={libraryQuery.data} isLoading={libraryQuery.isLoading} />
+      )}
 
       <ClipInspectorModal
         item={inspectingClip}
@@ -390,21 +432,6 @@ export function StudioApp() {
         }}
       />
 
-      <LibraryDrawer
-        open={libraryOpen}
-        library={libraryQuery.data}
-        selectedClipHashes={selectedClipHashes}
-        activeAudioHash={activeAudio?.audio_hash ?? null}
-        onClose={() => setLibraryOpen(false)}
-        onToggleClip={handleToggleFromLibrary}
-        onSelectAudio={(beatMap, assetUrl) => {
-          setActiveAudio(beatMap);
-          setActiveAudioUrl(assetUrl);
-          setAudioCacheHit(true);
-        }}
-        onLoadTemplate={handleLoadTemplate}
-      />
-
       <UsageBudgetModal
         open={usageOpen}
         usage={usageQuery.data}
@@ -416,7 +443,10 @@ export function StudioApp() {
         open={settingsOpen}
         settings={settingsQuery.data}
         health={healthQuery.data}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          if (activeView === 'settings') setActiveView('studio');
+        }}
       />
     </div>
   );

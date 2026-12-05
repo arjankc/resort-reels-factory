@@ -250,3 +250,203 @@ export interface ManualTagPayload {
   text_safe_zone: TextSafeZone;
   visual_summary: string;
 }
+
+// ---------------------------------------------------------------------------
+// Local media library (Phase 11)
+// ---------------------------------------------------------------------------
+
+export type MediaKind = 'video' | 'audio' | 'image';
+export type MediaSourceType = 'videos' | 'audio' | 'images' | 'mixed';
+export type LibraryAnalysisStatus =
+  | 'not_analyzed'
+  | 'cached'
+  | 'analyzing'
+  | 'analyzed'
+  | 'failed'
+  | 'manually_tagged'
+  | 'unavailable';
+export type ScanJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export const EDITORIAL_TAGS = [
+  'day_visit',
+  'coffee',
+  'dining',
+  'food',
+  'nature',
+  'mountain_view',
+  'accommodation',
+  'glamping',
+  'room_view',
+  'relaxation',
+  'social_gathering',
+  'hospitality',
+  'event',
+  'breakfast',
+  'sunset',
+  'architecture',
+  'outdoor_experience',
+] as const;
+
+export type EditorialTag = (typeof EDITORIAL_TAGS)[number];
+
+export interface MediaAssetLocation {
+  source_id: string;
+  path: string;
+  file_size_bytes: number;
+  modified_at: string | null;
+}
+
+export interface MediaSource {
+  source_id: string;
+  name: string;
+  root_path: string;
+  source_type: MediaSourceType;
+  enabled: boolean;
+  created_at: string;
+  last_scanned_at: string | null;
+  last_scan_status: string | null;
+  asset_count: number;
+  scan_errors: string[];
+}
+
+export interface MediaAsset {
+  asset_id: string;
+  media_type: MediaKind;
+  filename: string;
+  relative_path: string;
+  source_id: string;
+  sha256: string;
+  file_size_bytes: number;
+  created_at: string;
+  modified_at: string | null;
+  indexed_at: string;
+  available: boolean;
+  thumbnail_path: string | null;
+  analysis_status: LibraryAnalysisStatus;
+  user_tags: string[];
+  notes: string;
+  is_favorite: boolean;
+  locations: MediaAssetLocation[];
+  duration_sec: number | null;
+  width: number | null;
+  height: number | null;
+  aspect_ratio: number | null;
+  fps: number | null;
+  video_codec: string | null;
+  audio_present: boolean | null;
+  image_format: string | null;
+  sample_rate: number | null;
+  channels: number | null;
+  audio_codec: string | null;
+  bpm: number | null;
+  mood: string | null;
+}
+
+export interface MediaAssetListItem extends MediaAsset {
+  thumbnail_url: string;
+  preview_url: string;
+  clip_manifest: ClipManifest | null;
+}
+
+export interface MediaAssetListResponse {
+  total: number;
+  offset: number;
+  limit: number;
+  items: MediaAssetListItem[];
+}
+
+export interface MediaAssetListFilters {
+  media_type?: MediaKind;
+  source_id?: string;
+  scene_tag?: string;
+  editorial_tag?: string;
+  analysis_status?: LibraryAnalysisStatus;
+  favorite?: boolean;
+  q?: string;
+  available?: boolean;
+  offset?: number;
+  limit?: number;
+  sort?: string;
+}
+
+export interface MediaSourceCreateRequest {
+  name: string;
+  root_path: string;
+  source_type?: MediaSourceType;
+  enabled?: boolean;
+}
+
+export interface MediaSourceUpdateRequest {
+  name?: string;
+  enabled?: boolean;
+}
+
+export interface MediaAssetUpdateRequest {
+  user_tags?: string[];
+  notes?: string;
+  is_favorite?: boolean;
+}
+
+export interface BatchTagsRequest {
+  asset_ids: string[];
+  add_tags?: string[];
+  remove_tags?: string[];
+  is_favorite?: boolean;
+  notes?: string;
+}
+
+export interface LibraryScanJob {
+  job_id: string;
+  source_id: string | null;
+  status: ScanJobStatus;
+  full_verify: boolean;
+  total_candidates: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  current_filename: string | null;
+  progress_pct: number;
+  error_summary: string[];
+  message: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MediaCollection {
+  collection_id: string;
+  name: string;
+  asset_ids: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MediaCollectionCreateRequest {
+  name: string;
+  asset_ids?: string[];
+}
+
+export interface MediaCollectionUpdateRequest {
+  name?: string;
+  add_asset_ids?: string[];
+  remove_asset_ids?: string[];
+}
+
+export interface LibraryStats {
+  total_videos: number;
+  total_audio: number;
+  total_images: number;
+  analyzed_assets: number;
+  unanalyzed_assets: number;
+  unavailable_assets: number;
+  favorites: number;
+  source_count: number;
+  indexed_bytes: number;
+  active_scan_jobs: number;
+  editorial_tags: string[];
+}
+
+export type AddToStudioResponse =
+  | { kind: 'clip'; item: ClipItem }
+  | { kind: 'audio'; beat_map: AudioBeatMap; asset_url: string };
+
+export type AppView = 'studio' | 'media-library' | 'templates' | 'render-history' | 'settings';

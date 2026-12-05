@@ -10,8 +10,9 @@ Resort Reels Factory converts raw B-roll footage (5–15s clips), a user-supplie
 
 ## Architecture
 
-- **Frontend (`frontend/`)**: React 18 + Vite + TypeScript + Tailwind CSS + TanStack Query dark-mode Creator Studio with a three-column layout (Asset Bin & Audio Workspace, Beat-Aligned Storyboard Editor, 9:16 Preview & Export).
-- **Backend (`backend/`)**: FastAPI + Pydantic v2 (`extra="forbid"`) exposing upload, analysis, library reconstruction, template persistence, async render job tracking, and safe media-serving endpoints.
+- **Frontend (`frontend/`)**: React 18 + Vite + TypeScript + Tailwind CSS + TanStack Query dark-mode Creator Studio with views for **Studio**, **Media Library**, Templates, Render History, and Settings.
+- **Backend (`backend/`)**: FastAPI + Pydantic v2 (`extra="forbid"`) exposing upload, analysis, local media library indexing, template persistence, async render job tracking, and safe media-serving endpoints.
+- **Local Media Library**: Indexes approved folders in place (no copy into uploads). See [`docs/media-library/architecture.md`](docs/media-library/architecture.md) and [`docs/media-library/discovered-sources.md`](docs/media-library/discovered-sources.md).
 - **Model-Agnostic Provider Layer (`backend/providers/`)**:
   - `gemini` (**Cloud AI**): Uses the official `google-genai` SDK (`gemini-4-hydrogen` default), Files API upload + `ACTIVE` polling, structured `response_json_schema`, remote file cleanup, and local usage/budget tracking (`GEMINI_DAILY_BUDGET_USD`, `GEMINI_BUDGET_WARNING_USD`, `GEMINI_BUDGET_STOP_USD`).
   - `ollama` (**Local or Colab GPU**): Keyframe vision + text EDL via Ollama HTTP API (`OLLAMA_BASE_URL`). Supports localhost or a Cloudflare tunnel to a Colab T4 running [`notebooks/colab_ollama_tunnel.ipynb`](notebooks/colab_ollama_tunnel.ipynb).
@@ -59,7 +60,7 @@ flowchart LR
 
 ```powershell
 # 1. Open repository root
-cd "c:\Repos\Reels Factory"
+cd C:\repos\resort-reels-factory
 
 # 2. Create Python virtual environment and install backend dependencies
 python -m venv backend\.venv
@@ -146,10 +147,26 @@ When the Colab session dies, re-run the notebook and update `OLLAMA_BASE_URL` (t
 
 ---
 
+## Local media library
+
+Place footage under `data/library/resources/{videos,images,music}` (or register any folder under `MEDIA_ALLOWED_ROOTS`). On startup the three resources folders are registered when present. Open **Media Library** in the app to scan, filter by editorial tags, multi-select, and **Add to Storyboard** — uploads remain a secondary ingest path. Scans never call Gemini/Ollama; Analyze is explicit.
+
+```bash
+# List sources / start scan / list assets
+curl http://127.0.0.1:8000/api/library/sources
+curl -X POST "http://127.0.0.1:8000/api/library/scan"
+curl "http://127.0.0.1:8000/api/library/assets?media_type=video&limit=20"
+curl http://127.0.0.1:8000/api/library/stats
+```
+
+Optional: `MEDIA_ALLOWED_ROOTS=D:\Media\ExtraRoot` in `.env` for folders outside the project tree.
+
+---
+
 ## API Examples
 
 ```bash
-# Upload video clips
+# Upload video clips (secondary path)
 curl -X POST http://127.0.0.1:8000/api/upload/clips \
   -F "files=@pool.mp4" \
   -F "files=@sunset.mp4"
@@ -163,7 +180,7 @@ curl -X POST http://127.0.0.1:8000/api/generate-edl \
   -H "Content-Type: application/json" \
   -d '{"clip_hashes":["<sha256_1>","<sha256_2>"],"audio_hash":"<audio_sha256>","vibe":"POV: Hidden Luxury Escape","target_duration":15}'
 
-# Inspect persistent library
+# Legacy cached uploads + templates
 curl http://127.0.0.1:8000/api/library
 
 # Start background FFmpeg render
