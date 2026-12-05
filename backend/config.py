@@ -5,10 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ProviderName = Literal["gemini", "ollama", "offline_template"]
+ACTIVE_PROVIDERS: tuple[str, ...] = ("gemini", "offline_template")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -37,6 +38,19 @@ class Settings(BaseSettings):
     # Gemini
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_MODEL")
+    gemini_daily_budget_usd: float = Field(default=5.00, alias="GEMINI_DAILY_BUDGET_USD", ge=0.0)
+    gemini_budget_warning_usd: float = Field(default=4.00, alias="GEMINI_BUDGET_WARNING_USD", ge=0.0)
+    gemini_budget_stop_usd: float = Field(default=5.00, alias="GEMINI_BUDGET_STOP_USD", ge=0.0)
+    gemini_input_cost_per_1m_usd: float | None = Field(default=None, alias="GEMINI_INPUT_COST_PER_1M_USD")
+    gemini_output_cost_per_1m_usd: float | None = Field(default=None, alias="GEMINI_OUTPUT_COST_PER_1M_USD")
+    app_timezone: str = Field(default="Asia/Kathmandu", alias="APP_TIMEZONE")
+
+    @field_validator("gemini_input_cost_per_1m_usd", "gemini_output_cost_per_1m_usd", mode="before")
+    @classmethod
+    def _empty_str_to_none(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return float(v)
 
     # Ollama
     ollama_base_url: str = Field(default="http://localhost:11434", alias="OLLAMA_BASE_URL")
@@ -107,6 +121,10 @@ class Settings(BaseSettings):
     @property
     def usage_stats_path(self) -> Path:
         return self.library_dir / "usage_stats.json"
+
+    @property
+    def gemini_usage_log_path(self) -> Path:
+        return self.library_dir / "gemini_usage.jsonl"
 
     @property
     def thumbnails_dir(self) -> Path:

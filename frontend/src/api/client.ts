@@ -3,6 +3,7 @@ import type {
   ClipItem,
   ClipManifest,
   EditDecisionList,
+  GeminiUsageReport,
   HealthResponse,
   LibraryResponse,
   ManualTagPayload,
@@ -35,6 +36,10 @@ export const api = {
 
   async getSettings(): Promise<SettingsResponse> {
     return handleJson(await fetch('/api/settings'));
+  },
+
+  async getUsage(): Promise<GeminiUsageReport> {
+    return handleJson(await fetch('/api/usage'));
   },
 
   async switchProvider(provider: ProviderId): Promise<{ active_provider: ProviderId }> {

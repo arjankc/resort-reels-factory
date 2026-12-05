@@ -23,9 +23,9 @@ export function SettingsModal({ open, settings, health, onClose }: SettingsModal
 
         <div className="space-y-4 p-5 text-xs">
           <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 space-y-1.5">
-            <div className="font-semibold text-zinc-200">Provider Status</div>
+            <div className="font-semibold text-zinc-200">Active Provider Status</div>
             {health &&
-              (['gemini', 'ollama', 'offline_template'] as const).map((id) => {
+              (['gemini', 'offline_template'] as const).map((id) => {
                 const p = health.providers[id];
                 return (
                   <div key={id} className="flex items-start justify-between gap-3 border-t border-zinc-800/70 pt-1.5">
@@ -36,10 +36,14 @@ export function SettingsModal({ open, settings, health, onClose }: SettingsModal
                   </div>
                 );
               })}
+            <div className="flex items-start justify-between gap-3 border-t border-zinc-800/70 pt-1.5 text-zinc-500">
+              <span className="font-mono">ollama</span>
+              <span className="text-right">Deferred until future phase (dormant)</span>
+            </div>
           </div>
 
           <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 space-y-1.5">
-            <div className="font-semibold text-zinc-200">Media & Cache Environment</div>
+            <div className="font-semibold text-zinc-200">Media & Budget Environment</div>
             <div className="flex justify-between text-zinc-400">
               <span>FFmpeg / FFprobe / drawtext</span>
               <span className="text-zinc-200">
@@ -54,8 +58,14 @@ export function SettingsModal({ open, settings, health, onClose }: SettingsModal
               </span>
             </div>
             <div className="flex justify-between text-zinc-400">
-              <span>Ollama Endpoint</span>
-              <span className="font-mono text-zinc-200">{settings?.ollama_base_url ?? 'http://localhost:11434'}</span>
+              <span>Daily Gemini Budget (Warning / Stop)</span>
+              <span className="font-mono text-zinc-200">
+                ${(settings?.gemini_daily_budget_usd ?? 5).toFixed(2)} (${(settings?.gemini_budget_warning_usd ?? 4).toFixed(2)} / ${(settings?.gemini_budget_stop_usd ?? 5).toFixed(2)})
+              </span>
+            </div>
+            <div className="flex justify-between text-zinc-400">
+              <span>Local Reset Timezone</span>
+              <span className="font-mono text-zinc-200">{settings?.app_timezone ?? 'Asia/Kathmandu'}</span>
             </div>
             <div className="flex justify-between text-zinc-400">
               <span>Cache Schema / Analysis Version</span>

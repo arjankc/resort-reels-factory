@@ -1,4 +1,5 @@
-export type ProviderId = 'gemini' | 'ollama' | 'offline_template';
+export type ActiveProviderId = 'gemini' | 'offline_template';
+export type ProviderId = ActiveProviderId | 'ollama';
 export type TextSafeZone = 'top' | 'center' | 'bottom';
 export type TransitionType = 'cut' | 'fade' | 'zoom_in';
 export type JobStatus = 'queued' | 'preparing' | 'rendering' | 'validating' | 'completed' | 'failed';
@@ -120,9 +121,60 @@ export interface ProviderHealthEntry {
   details?: Record<string, unknown>;
 }
 
+export interface DailyGeminiUsageSummary {
+  local_date: string;
+  request_count: number;
+  success_count: number;
+  failure_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  tokens_available_requests: number;
+  estimated_cost_usd: number | null;
+  estimation_status: 'accurate' | 'partial' | 'pricing_unconfigured' | 'tokens_unavailable' | 'no_requests';
+  estimation_note: string;
+  warning_active: boolean;
+  stop_reached: boolean;
+}
+
+export interface GeminiUsageRecord {
+  request_id: string;
+  timestamp_utc: string;
+  local_date: string;
+  timezone: string;
+  model: string;
+  request_type: 'clip_analysis' | 'edl_generation' | 'file_upload' | 'other';
+  asset_hashes: string[];
+  success: boolean;
+  error_message: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  usage_metadata: Record<string, number | string | boolean | null>;
+  estimated_cost_usd: number | null;
+}
+
+export interface GeminiUsageReport {
+  timezone: string;
+  current_local_date: string;
+  budget: {
+    daily_budget_usd: number;
+    warning_threshold_usd: number;
+    stop_threshold_usd: number;
+    input_cost_per_1m_usd: number | null;
+    output_cost_per_1m_usd: number | null;
+    pricing_configured: boolean;
+  };
+  today: DailyGeminiUsageSummary;
+  history: DailyGeminiUsageSummary[];
+  recent_requests: GeminiUsageRecord[];
+  disclaimer: string;
+}
+
 export interface HealthResponse {
   status: string;
   active_provider: ProviderId;
+  active_providers?: ActiveProviderId[];
   ffmpeg_available: boolean;
   ffprobe_available: boolean;
   drawtext_available: boolean;
@@ -132,15 +184,19 @@ export interface HealthResponse {
   cache_dir_ready: boolean;
   providers: Record<ProviderId, ProviderHealthEntry>;
   stats: UsageAndCacheStats;
+  gemini_usage_today?: DailyGeminiUsageSummary;
 }
 
 export interface SettingsResponse {
   active_provider: ProviderId;
+  active_providers?: ActiveProviderId[];
   gemini_configured: boolean;
   gemini_model: string;
-  ollama_base_url: string;
-  ollama_vision_model: string;
-  ollama_text_model: string;
+  gemini_daily_budget_usd?: number;
+  gemini_budget_warning_usd?: number;
+  gemini_budget_stop_usd?: number;
+  gemini_pricing_configured?: boolean;
+  app_timezone?: string;
   output_width: number;
   output_height: number;
   output_fps: number;

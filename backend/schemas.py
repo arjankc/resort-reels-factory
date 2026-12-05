@@ -447,3 +447,76 @@ class SaveTemplateRequest(BaseModel):
 
     edl: EditDecisionList
     template_name: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+# ---------------------------------------------------------------------------
+# Gemini Usage & Local Budget Tracking Schemas
+# ---------------------------------------------------------------------------
+
+
+class GeminiUsageRecord(BaseModel):
+    """Single persisted Gemini API call record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    timestamp_utc: datetime = Field(default_factory=utc_now)
+    local_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    timezone: str = "Asia/Kathmandu"
+    model: str
+    request_type: Literal["clip_analysis", "edl_generation", "file_upload", "other"]
+    asset_hashes: list[str] = Field(default_factory=list)
+    success: bool
+    error_message: str | None = None
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    total_tokens: int | None = Field(default=None, ge=0)
+    usage_metadata: dict[str, int | float | str | bool | None] = Field(default_factory=dict)
+    estimated_cost_usd: float | None = Field(default=None, ge=0.0)
+
+
+class DailyGeminiUsageSummary(BaseModel):
+    """Aggregated Gemini usage for one local calendar day."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    local_date: str
+    request_count: int = 0
+    success_count: int = 0
+    failure_count: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    tokens_available_requests: int = 0
+    estimated_cost_usd: float | None = None
+    estimation_status: Literal["accurate", "partial", "pricing_unconfigured", "tokens_unavailable", "no_requests"]
+    estimation_note: str
+    warning_active: bool = False
+    stop_reached: bool = False
+
+
+class GeminiBudgetConfigView(BaseModel):
+    """Non-secret budget & pricing configuration exposed to the UI."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    daily_budget_usd: float
+    warning_threshold_usd: float
+    stop_threshold_usd: float
+    input_cost_per_1m_usd: float | None = None
+    output_cost_per_1m_usd: float | None = None
+    pricing_configured: bool
+
+
+class GeminiUsageReport(BaseModel):
+    """Full daily + historical Gemini usage and budget report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    timezone: str
+    current_local_date: str
+    budget: GeminiBudgetConfigView
+    today: DailyGeminiUsageSummary
+    history: list[DailyGeminiUsageSummary]
+    recent_requests: list[GeminiUsageRecord]
+    disclaimer: str = "Local estimate only — not an official Google Cloud / Gemini billing statement."

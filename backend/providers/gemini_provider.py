@@ -25,6 +25,7 @@ from backend.schemas import (
     utc_now,
 )
 from backend.services.edl_service import get_vibe_config, reconcile_edl_draft
+from backend.services.usage_service import GeminiUsageService, extract_sdk_usage
 
 logger = logging.getLogger(__name__)
 
@@ -59,19 +60,27 @@ class GeminiProvider(AIProvider):
         self,
         settings: Settings | None = None,
         cache_store: CacheStore | None = None,
+        usage_service: GeminiUsageService | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.cache_store = cache_store or CacheStore(self.settings)
+        self.usage_service = usage_service or GeminiUsageService(self.settings)
 
     def _require_client(self) -> genai.Client:
         api_key = self.settings.gemini_api_key.strip()
         if not api_key:
             raise ProviderError(
                 "gemini",
-                "GEMINI_API_KEY is not configured. Add it to .env or switch to Ollama / Offline Template mode.",
+                "GEMINI_API_KEY is not configured. Add it to .env or switch to Offline Template mode.",
                 status_code=400,
             )
         return genai.Client(api_key=api_key)
+
+    def _enforce_budget(self) -> None:
+        try:
+            self.usage_service.check_budget_allows_request()
+        except PermissionError as exc:
+            raise ProviderError("gemini", str(exc), status_code=429) from exc
 
     async def health_check(self) -> ProviderHealth:
         configured = bool(self.settings.gemini_api_key.strip())
@@ -101,8 +110,10 @@ class GeminiProvider(AIProvider):
         height: int | None = None,
         fps: float | None = None,
     ) -> ClipManifest:
+        self._enforce_budget()
         client = self._require_client()
         uploaded: types.File | None = None
+        response = None
         try:
             uploaded = await asyncio.to_thread(client.files.upload, file=str(video_path))
             self.cache_store.record_usage(gemini_file_uploads=1)
@@ -149,11 +160,59 @@ class GeminiProvider(AIProvider):
             else:
                 draft = ClipAnalysisDraft.model_validate_json(raw_text)
 
-        except ProviderError:
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="clip_analysis",
+                asset_hashes=[clip_hash],
+                success=True,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
+
+        except ProviderError as exc:
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="clip_analysis",
+                asset_hashes=[clip_hash],
+                success=False,
+                error_message=str(exc),
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
             raise
         except (ValidationError, json.JSONDecodeError) as exc:
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="clip_analysis",
+                asset_hashes=[clip_hash],
+                success=False,
+                error_message=f"Invalid clip analysis JSON: {exc}",
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
             raise ProviderError("gemini", f"Gemini returned invalid clip analysis JSON: {exc}", status_code=502) from exc
         except Exception as exc:
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="clip_analysis",
+                asset_hashes=[clip_hash],
+                success=False,
+                error_message=str(exc),
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
             raise ProviderError("gemini", f"Gemini clip analysis failed: {exc}", status_code=502) from exc
         finally:
             if uploaded is not None and getattr(uploaded, "name", None):
@@ -219,8 +278,10 @@ class GeminiProvider(AIProvider):
         *,
         template_id: str | None = None,
     ) -> EditDecisionList:
+        self._enforce_budget()
         client = self._require_client()
         norm_vibe, vibe_cfg = get_vibe_config(vibe)
+        asset_hashes = [c.clip_hash for c in clips] + [audio.audio_hash]
 
         clips_payload = [
             {
@@ -256,6 +317,7 @@ class GeminiProvider(AIProvider):
             "6. Keep overlay_text concise (2-6 words per card, empty string on fast filler cuts) and respect text_safe_zone.\n"
         )
 
+        response = None
         try:
             response = await asyncio.to_thread(
                 client.models.generate_content,
@@ -274,11 +336,59 @@ class GeminiProvider(AIProvider):
                 draft = EDLDraft.model_validate(response.parsed)
             else:
                 draft = EDLDraft.model_validate_json(raw_text)
-        except ProviderError:
+
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="edl_generation",
+                asset_hashes=asset_hashes,
+                success=True,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
+        except ProviderError as exc:
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="edl_generation",
+                asset_hashes=asset_hashes,
+                success=False,
+                error_message=str(exc),
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
             raise
         except (ValidationError, json.JSONDecodeError) as exc:
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="edl_generation",
+                asset_hashes=asset_hashes,
+                success=False,
+                error_message=f"Invalid EDL JSON: {exc}",
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
             raise ProviderError("gemini", f"Gemini returned invalid EDL JSON: {exc}", status_code=502) from exc
         except Exception as exc:
+            in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
+            self.usage_service.record_request(
+                model=self.settings.gemini_model,
+                request_type="edl_generation",
+                asset_hashes=asset_hashes,
+                success=False,
+                error_message=str(exc),
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                usage_metadata=meta,
+            )
             raise ProviderError("gemini", f"Gemini EDL generation failed: {exc}", status_code=502) from exc
 
         return reconcile_edl_draft(

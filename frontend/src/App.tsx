@@ -9,6 +9,7 @@ import { PreviewPanel } from './components/PreviewPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { StoryboardEditor } from './components/StoryboardEditor';
 import { TopNav } from './components/TopNav';
+import { UsageBudgetModal } from './components/UsageBudgetModal';
 import type {
   AudioBeatMap,
   ClipItem,
@@ -35,6 +36,7 @@ export function StudioApp() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [inspectingClip, setInspectingClip] = useState<ClipItem | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [clipUploadError, setClipUploadError] = useState<string | null>(null);
@@ -56,6 +58,12 @@ export function StudioApp() {
   const libraryQuery = useQuery({
     queryKey: ['library'],
     queryFn: () => api.getLibrary(),
+  });
+
+  const usageQuery = useQuery({
+    queryKey: ['usage'],
+    queryFn: api.getUsage,
+    enabled: usageOpen,
   });
 
   // Hydrate initial workspace from persistent backend library if empty
@@ -99,6 +107,7 @@ export function StudioApp() {
     queryClient.invalidateQueries({ queryKey: ['health'] });
     queryClient.invalidateQueries({ queryKey: ['library'] });
     queryClient.invalidateQueries({ queryKey: ['settings'] });
+    queryClient.invalidateQueries({ queryKey: ['usage'] });
   };
 
   const switchProviderMutation = useMutation({
@@ -266,6 +275,7 @@ export function StudioApp() {
         isSwitchingProvider={switchProviderMutation.isPending}
         onSwitchProvider={(provider) => switchProviderMutation.mutate(provider)}
         onOpenLibrary={() => setLibraryOpen(true)}
+        onOpenUsage={() => setUsageOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -367,6 +377,13 @@ export function StudioApp() {
           setAudioCacheHit(true);
         }}
         onLoadTemplate={handleLoadTemplate}
+      />
+
+      <UsageBudgetModal
+        open={usageOpen}
+        usage={usageQuery.data}
+        isLoading={usageQuery.isLoading}
+        onClose={() => setUsageOpen(false)}
       />
 
       <SettingsModal

@@ -212,8 +212,7 @@ export function StoryboardEditor({
             className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200"
           >
             <option value="">Use Active Provider</option>
-            <option value="gemini">Override: Gemini</option>
-            <option value="ollama">Override: Ollama</option>
+            <option value="gemini">Override: Gemini API</option>
             <option value="offline_template">Override: Offline Template</option>
           </select>
 

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
 from backend.cache_store import CacheStore, validate_safe_id, validate_sha256
-from backend.config import Settings, get_settings
+from backend.config import ACTIVE_PROVIDERS, Settings, get_settings
 from backend.jobs import JobManager
 from backend.media_utils import MediaValidationError
 from backend.providers import ProviderError, get_provider
@@ -22,6 +22,7 @@ from backend.schemas import (
     ClipManifest,
     ClipUploadItem,
     EditDecisionList,
+    GeminiUsageReport,
     GenerateEDLRequest,
     ManualTagRequest,
     ProviderId,
@@ -31,6 +32,7 @@ from backend.schemas import (
 )
 from backend.services.asset_service import AssetService
 from backend.services.edl_service import validate_edl_against_clips
+from backend.services.usage_service import GeminiUsageService
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ class AppState:
         self.settings = settings or get_settings()
         self.settings.ensure_data_dirs()
         self.cache_store = CacheStore(self.settings)
+        self.usage_service = GeminiUsageService(self.settings)
         self.asset_service = AssetService(settings=self.settings, cache_store=self.cache_store)
         self.job_manager = JobManager(settings=self.settings, cache_store=self.cache_store)
 
@@ -91,24 +94,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health():
         caps = check_renderer_capabilities(state.settings)
         gemini_health = await get_provider("gemini", settings=state.settings, cache_store=state.cache_store).health_check()
-        ollama_health = await get_provider("ollama", settings=state.settings, cache_store=state.cache_store).health_check()
         offline_health = await get_provider(
             "offline_template", settings=state.settings, cache_store=state.cache_store
         ).health_check()
+        usage_report = state.usage_service.get_usage_report()
 
         providers = {
             "gemini": {
-                "available": gemini_health.available,
+                "available": gemini_health.available and not usage_report.today.stop_reached,
                 "configured": gemini_health.configured,
-                "message": gemini_health.message,
+                "message": (
+                    f"Daily local budget stop (${state.settings.gemini_budget_stop_usd:.2f}) reached"
+                    if usage_report.today.stop_reached
+                    else gemini_health.message
+                ),
                 "models": gemini_health.models,
             },
             "ollama": {
-                "available": ollama_health.available,
-                "configured": ollama_health.configured,
-                "message": ollama_health.message,
-                "models": ollama_health.models,
-                "details": ollama_health.details,
+                "available": False,
+                "configured": False,
+                "message": "Deferred until a future development phase (dormant)",
+                "models": [],
+                "details": {"deferred": True},
             },
             "offline_template": {
                 "available": offline_health.available,
@@ -121,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "status": "ok" if caps.rendering_enabled else "degraded",
             "active_provider": state.settings.ai_provider,
+            "active_providers": list(ACTIVE_PROVIDERS),
             "ffmpeg_available": caps.ffmpeg_available,
             "ffprobe_available": caps.ffprobe_available,
             "drawtext_available": caps.drawtext_available,
@@ -130,6 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "cache_dir_ready": state.settings.cache_clips_dir.exists() and state.settings.cache_audio_dir.exists(),
             "providers": providers,
             "stats": state.cache_store.summary_counts(),
+            "gemini_usage_today": usage_report.today.model_dump(mode="json"),
         }
 
     @app.get("/api/settings")
@@ -137,11 +146,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s = state.settings
         return {
             "active_provider": s.ai_provider,
+            "active_providers": list(ACTIVE_PROVIDERS),
             "gemini_configured": bool(s.gemini_api_key.strip()),
             "gemini_model": s.gemini_model,
-            "ollama_base_url": s.ollama_base_url,
-            "ollama_vision_model": s.ollama_vision_model,
-            "ollama_text_model": s.ollama_text_model,
+            "gemini_daily_budget_usd": s.gemini_daily_budget_usd,
+            "gemini_budget_warning_usd": s.gemini_budget_warning_usd,
+            "gemini_budget_stop_usd": s.gemini_budget_stop_usd,
+            "gemini_pricing_configured": state.usage_service.pricing_configured(),
+            "app_timezone": s.app_timezone,
             "output_width": s.output_width,
             "output_height": s.output_height,
             "output_fps": s.output_fps,
@@ -151,8 +163,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "available_vibes": list(VIBE_PRESETS),
         }
 
+    @app.get("/api/usage", response_model=GeminiUsageReport)
+    async def get_gemini_usage():
+        return state.usage_service.get_usage_report()
+
     @app.patch("/api/settings/provider")
     async def switch_provider(payload: ProviderSwitchRequest):
+        if payload.provider not in ACTIVE_PROVIDERS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Provider '{payload.provider}' is deferred until a future development phase. "
+                    f"Active providers: {', '.join(ACTIVE_PROVIDERS)}."
+                ),
+            )
         state.settings.ai_provider = payload.provider
         provider = get_provider(payload.provider, settings=state.settings, cache_store=state.cache_store)
         health = await provider.health_check()

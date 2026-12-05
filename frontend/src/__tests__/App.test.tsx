@@ -117,6 +117,7 @@ describe('Resort Reels Factory Studio UI', () => {
             JSON.stringify({
               status: 'ok',
               active_provider: currentProvider,
+              active_providers: ['gemini', 'offline_template'],
               ffmpeg_available: true,
               ffprobe_available: true,
               drawtext_available: true,
@@ -126,7 +127,7 @@ describe('Resort Reels Factory Studio UI', () => {
               cache_dir_ready: true,
               providers: {
                 gemini: { available: true, configured: true, message: 'Configured', models: ['gemini-4-hydrogen'] },
-                ollama: { available: false, configured: true, message: 'Not reachable', models: [] },
+                ollama: { available: false, configured: false, message: 'Deferred until future phase', models: [] },
                 offline_template: { available: true, configured: true, message: 'Offline ready', models: [] },
               },
               stats: {
@@ -141,6 +142,57 @@ describe('Resort Reels Factory Studio UI', () => {
                 ollama_requests: 0,
                 videos_rendered: 0,
               },
+              gemini_usage_today: {
+                local_date: '2026-12-05',
+                request_count: 1,
+                success_count: 1,
+                failure_count: 0,
+                input_tokens: 1200,
+                output_tokens: 180,
+                total_tokens: 1380,
+                tokens_available_requests: 1,
+                estimated_cost_usd: null,
+                estimation_status: 'pricing_unconfigured',
+                estimation_note: 'Cost estimate unavailable: configure GEMINI_INPUT_COST_PER_1M_USD.',
+                warning_active: false,
+                stop_reached: false,
+              },
+            }),
+            { status: 200 },
+          );
+        }
+
+        if (url === '/api/usage') {
+          return new Response(
+            JSON.stringify({
+              timezone: 'Asia/Kathmandu',
+              current_local_date: '2026-12-05',
+              budget: {
+                daily_budget_usd: 5.0,
+                warning_threshold_usd: 4.0,
+                stop_threshold_usd: 5.0,
+                input_cost_per_1m_usd: null,
+                output_cost_per_1m_usd: null,
+                pricing_configured: false,
+              },
+              today: {
+                local_date: '2026-12-05',
+                request_count: 1,
+                success_count: 1,
+                failure_count: 0,
+                input_tokens: 1200,
+                output_tokens: 180,
+                total_tokens: 1380,
+                tokens_available_requests: 1,
+                estimated_cost_usd: null,
+                estimation_status: 'pricing_unconfigured',
+                estimation_note: 'Cost estimate unavailable: configure GEMINI_INPUT_COST_PER_1M_USD.',
+                warning_active: false,
+                stop_reached: false,
+              },
+              history: [],
+              recent_requests: [],
+              disclaimer: 'Local estimate only — not an official Google Cloud / Gemini billing statement.',
             }),
             { status: 200 },
           );
@@ -282,10 +334,19 @@ describe('Resort Reels Factory Studio UI', () => {
     expect(await screen.findByText('tropical_pulse.mp3')).toBeInTheDocument();
     expect(screen.getByText('118 BPM')).toBeInTheDocument();
 
-    // Provider switch
-    const providerSelect = screen.getByLabelText('Active AI Provider');
+    // Provider switch exposes only Gemini API and Offline Template (Ollama deferred)
+    const providerSelect = screen.getByLabelText('Active AI Provider') as HTMLSelectElement;
+    const optionValues = Array.from(providerSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(['gemini', 'offline_template']);
     await user.selectOptions(providerSelect, 'gemini');
     await waitFor(() => expect(providerSelect).toHaveValue('gemini'));
+
+    // Usage & Budget modal displays estimate disclaimer and limitation
+    await user.click(screen.getByRole('button', { name: /usage/i }));
+    const disclaimers = await screen.findAllByText(/Local Estimate Only/i);
+    expect(disclaimers.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/1,200 \/ 180/i)).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Close Usage Modal'));
 
     // Upload duplicate clip -> CACHE HIT badge renders (audio + uploaded clip)
     const fileInput = screen.getByLabelText('Upload video clips') as HTMLInputElement;

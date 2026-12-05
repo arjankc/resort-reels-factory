@@ -27,3 +27,7 @@
 ## Phase 6 & 7: React Creator Studio Frontend & QA
 - Built `frontend/` with React 18, Vite, TypeScript, Tailwind CSS, TanStack Query, and Lucide icons: `TopNav`, `AssetBin`, `AudioWorkspace`, `StoryboardEditor`, `PreviewPanel`, `ClipInspectorModal`, `LibraryDrawer`, and `SettingsModal`.
 - **Verification**: `vitest` (`App.test.tsx`, 2/2 passed) and `tsc -b && vite build` succeeded cleanly.
+
+## Scope Update: Gemini-First Development & Phase 9 Validation
+- **Provider Strategy**: Scoped active runtime providers to `gemini` (primary) and `offline_template` (zero-LLM fallback). Kept `OllamaProvider` dormant in `backend/providers/ollama_provider.py` without deleting it, removed Ollama from the frontend provider selector and active `/api/health` probing, and rejected switching to `ollama` via `PATCH /api/settings/provider` with HTTP 400.
+- **Gemini Usage & Budget Management**: Added `backend/services/usage_service.py` (`data/library/gemini_usage.jsonl`), `GET /api/usage`, `UsageBudgetModal.tsx`, and pre-flight budget enforcement in `GeminiProvider` with `Asia/Kathmandu` daily reset, historical retention, configurable pricing rates (`GEMINI_INPUT_COST_PER_1M_USD` / `GEMINI_OUTPUT_COST_PER_1M_USD`), explicit estimation limitation reporting when unconfigured, and `$4.00` warning / `$5.00` stop thresholds.

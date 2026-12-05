@@ -13,9 +13,9 @@ Resort Reels Factory converts raw B-roll footage (5–15s clips), a user-supplie
 - **Frontend (`frontend/`)**: React 18 + Vite + TypeScript + Tailwind CSS + TanStack Query dark-mode Creator Studio with a three-column layout (Asset Bin & Audio Workspace, Beat-Aligned Storyboard Editor, 9:16 Preview & Export).
 - **Backend (`backend/`)**: FastAPI + Pydantic v2 (`extra="forbid"`) exposing upload, analysis, library reconstruction, template persistence, async render job tracking, and safe media-serving endpoints.
 - **Model-Agnostic Provider Layer (`backend/providers/`)**:
-  - `gemini`: Uses the official `google-genai` SDK (`gemini-4-hydrogen` default), Files API upload + `ACTIVE` polling, structured `response_schema`, and automatic remote file cleanup.
-  - `ollama`: Uses `httpx` against local `OLLAMA_BASE_URL` (`qwen2.5vl:3b` for 3-keyframe FFmpeg vision analysis, `qwen2.5:3b` for EDL planning) with explicit diagnostics if the server or models are missing.
-  - `offline_template`: Zero network calls and zero LLM calls. Operates strictly from cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDLs with smart scene remapping.
+  - `gemini` (**Primary AI Provider**): Uses the official `google-genai` SDK (`gemini-4-hydrogen` default), Files API upload + `ACTIVE` polling, structured `response_json_schema`, remote file cleanup, and local usage/budget tracking (`GEMINI_DAILY_BUDGET_USD`, `GEMINI_BUDGET_WARNING_USD`, `GEMINI_BUDGET_STOP_USD`).
+  - `offline_template` (**Deterministic Zero-LLM Fallback**): Zero network calls and zero LLM calls. Operates strictly from cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDLs with smart scene remapping.
+  - `ollama` (**Deferred / Dormant**): Preserved in `backend/providers/ollama_provider.py` behind the `AIProvider` interface for a future development phase; not exposed in the active UI provider selector.
 - **Content-Addressed Cache (`backend/cache_store.py`)**: Streams uploaded media in chunks to compute SHA-256 digests (`data/cache/clips/<sha256>.json`, `data/cache/audio/<sha256>.json`, `data/cache/templates/<edl_id>.json`). Atomic writes (`NamedTemporaryFile` + `fsync` + `os.replace`) and schema/analysis version archiving prevent partial writes or stale cache collisions.
 - **Deterministic Local Audio Analysis (`backend/audio_offline.py`)**: Shared across all providers using `librosa` and `soundfile` to extract BPM, onset strength, `beat_timestamps`, musically spaced `cut_timestamps`, energy profile, and `drop_timestamp`.
 - **Automated FFmpeg Renderer (`backend/renderer.py`)**: Subprocess-only (`shell=False`) FFmpeg pipeline normalizing arbitrary source aspect ratios to `1080×1920` 30fps `yuv420p` H.264 + AAC, applying Python-wrapped UTF-8 `drawtext` overlays, `cut` / `0.25s fade (xfade)` / `zoom_in` transitions, looped audio with 1s fade-out, and post-render `ffprobe` verification.
@@ -116,16 +116,15 @@ Open the studio at `http://127.0.0.1:5173`.
 2. On a cache miss, `GeminiProvider` uploads the video via `client.files.upload`, polls until `FileState.ACTIVE`, requests structured JSON matching `ClipAnalysisDraft` (`response_mime_type="application/json"`, `response_schema=ClipAnalysisDraft`), validates with Pydantic v2, saves to cache, and deletes the remote Gemini file.
 3. Audio beat detection still runs 100% locally via `audio_offline.py` so timestamps remain exact and no cloud quota is spent on beat math.
 
-### 2. Local Ollama Pipeline (`AI_PROVIDER=ollama`)
-Pull the configured vision and text models manually before using Ollama mode (the application never auto-downloads models at startup):
+### 2. Gemini Usage & Local Budget Management
+- Every Gemini call (`clip_analysis`, `edl_generation`) is appended to `data/library/gemini_usage.jsonl` with UTC timestamp, local calendar date (`APP_TIMEZONE=Asia/Kathmandu`), model, asset hashes, success/failure, and SDK token counts (`input_tokens`, `output_tokens`, `usage_metadata`).
+- Daily counters reset at midnight `Asia/Kathmandu` while preserving historical daily rollups.
+- Configure `GEMINI_DAILY_BUDGET_USD` (default `5.00`), `GEMINI_BUDGET_WARNING_USD` (default `4.00`), and `GEMINI_BUDGET_STOP_USD` (default `5.00`), plus optional `GEMINI_INPUT_COST_PER_1M_USD` / `GEMINI_OUTPUT_COST_PER_1M_USD` rates in `.env`.
+- If pricing rates are unconfigured, the studio reports token counts and the estimation limitation rather than fabricating `$0.00` spend. All cost figures are clearly labeled as local estimates, not an official Google billing statement.
+- Inspect live and historical usage via `GET /api/usage` or the **Usage** button in the top navigation bar.
 
-```bash
-ollama serve
-ollama pull qwen2.5vl:3b
-ollama pull qwen2.5:3b
-```
-
-On clip analysis, FFmpeg extracts 3 keyframes (`10%`, `50%`, `90%`) and sends them to `POST /api/chat` with `ClipAnalysisDraft.model_json_schema()` in the `format` parameter.
+### 3. Local Ollama Pipeline (Deferred / Future Capability)
+`OllamaProvider` remains preserved as dormant code in `backend/providers/ollama_provider.py` so local keyframe/text inference can be activated in a future phase without modifying the frontend or rendering architecture. Do not require or start Ollama during the current Gemini-first phase.
 
 ### 3. Offline Template Mode (`AI_PROVIDER=offline_template`)
 - **Ollama vs. Offline Template**: Ollama runs local LLM inference on your GPU/CPU; **Offline Template Mode runs zero LLMs and zero network requests**.

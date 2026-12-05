@@ -1,5 +1,5 @@
-import { Clapperboard, Database, FolderOpen, Settings, Sparkles, Wifi, WifiOff } from 'lucide-react';
-import type { HealthResponse, ProviderId, UsageAndCacheStats } from '../types/api';
+import { Activity, AlertTriangle, Clapperboard, Database, FolderOpen, Settings, Sparkles, Wifi, WifiOff } from 'lucide-react';
+import type { ActiveProviderId, HealthResponse, ProviderId, UsageAndCacheStats } from '../types/api';
 
 interface TopNavProps {
   health: HealthResponse | undefined;
@@ -8,12 +8,12 @@ interface TopNavProps {
   isSwitchingProvider: boolean;
   onSwitchProvider: (provider: ProviderId) => void;
   onOpenLibrary: () => void;
+  onOpenUsage: () => void;
   onOpenSettings: () => void;
 }
 
-const PROVIDER_LABELS: Record<ProviderId, string> = {
-  gemini: 'Gemini Cloud',
-  ollama: 'Ollama Local',
+const PROVIDER_LABELS: Record<ActiveProviderId, string> = {
+  gemini: 'Gemini API',
   offline_template: 'Offline Template',
 };
 
@@ -24,10 +24,15 @@ export function TopNav({
   isSwitchingProvider,
   onSwitchProvider,
   onOpenLibrary,
+  onOpenUsage,
   onOpenSettings,
 }: TopNavProps) {
-  const providerStatus = health?.providers?.[activeProvider];
+  const effectiveProvider: ActiveProviderId =
+    activeProvider === 'offline_template' ? 'offline_template' : 'gemini';
+  const providerStatus = health?.providers?.[effectiveProvider];
   const isAvailable = providerStatus?.available ?? false;
+  const usageToday = health?.gemini_usage_today;
+  const budgetAlert = usageToday?.stop_reached || usageToday?.warning_active;
 
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md">
@@ -74,38 +79,59 @@ export function TopNav({
             <select
               id="provider-select"
               aria-label="Active AI Provider"
-              value={activeProvider}
+              value={effectiveProvider}
               disabled={isSwitchingProvider}
               onChange={(e) => onSwitchProvider(e.target.value as ProviderId)}
               className="rounded bg-zinc-950 px-2 py-1 text-xs font-medium text-zinc-100 outline-none ring-1 ring-zinc-700 focus:ring-amber-500"
             >
               <option value="gemini">{PROVIDER_LABELS.gemini}</option>
-              <option value="ollama">{PROVIDER_LABELS.ollama}</option>
               <option value="offline_template">{PROVIDER_LABELS.offline_template}</option>
             </select>
 
             <span
               title={providerStatus?.message ?? 'Checking provider status...'}
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
-                activeProvider === 'offline_template'
+                effectiveProvider === 'offline_template'
                   ? 'bg-zinc-800 text-zinc-200'
                   : isAvailable
                     ? 'bg-emerald-500/15 text-emerald-300'
                     : 'bg-rose-500/15 text-rose-300'
               }`}
             >
-              {activeProvider === 'offline_template' ? (
+              {effectiveProvider === 'offline_template' ? (
                 <WifiOff className="h-3 w-3" />
               ) : (
                 <Wifi className="h-3 w-3" />
               )}
-              {activeProvider === 'offline_template'
+              {effectiveProvider === 'offline_template'
                 ? 'Offline Ready'
                 : isAvailable
                   ? 'Connected'
-                  : 'Unavailable'}
+                  : usageToday?.stop_reached
+                    ? 'Budget Stop'
+                    : 'Unavailable'}
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenUsage}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              usageToday?.stop_reached
+                ? 'border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                : budgetAlert
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800'
+            }`}
+          >
+            {budgetAlert ? <AlertTriangle className="h-3.5 w-3.5" /> : <Activity className="h-3.5 w-3.5 text-sky-400" />}
+            <span>
+              Usage{' '}
+              {usageToday?.estimated_cost_usd !== null && usageToday?.estimated_cost_usd !== undefined
+                ? `(~$${usageToday.estimated_cost_usd.toFixed(2)})`
+                : `(${usageToday?.request_count ?? 0} req)`}
+            </span>
+          </button>
 
           <button
             type="button"
