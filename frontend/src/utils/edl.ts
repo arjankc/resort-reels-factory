@@ -1,0 +1,102 @@
+import type { ClipAnalysisStatus, ClipItem, ClipManifest, EDLSegment } from '../types/api';
+
+export const FADE_TRANSITION_SEC = 0.25;
+
+export function deriveClipStatus(item: ClipItem): ClipAnalysisStatus {
+  if (item.ui_status) return item.ui_status;
+  if (item.cache_hit) return 'CACHE HIT';
+  if (item.manifest.manually_tagged) return 'MANUALLY TAGGED';
+  if (item.manifest.analyzed) return 'ANALYZED';
+  return 'NEEDS ANALYSIS';
+}
+
+export function calculateEdlDuration(segments: EDLSegment[]): number {
+  if (segments.length === 0) return 0;
+  let total = 0;
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx];
+    const segDur = Math.max(0, seg.trim_end - seg.trim_start);
+    if (idx > 0 && seg.transition === 'fade') {
+      const prev = segments[idx - 1];
+      const prevDur = Math.max(0, prev.trim_end - prev.trim_start);
+      const overlap = Math.min(FADE_TRANSITION_SEC, prevDur * 0.4, segDur * 0.4);
+      total += segDur - overlap;
+    } else {
+      total += segDur;
+    }
+  }
+  return Math.round(Math.max(0, total) * 1000) / 1000;
+}
+
+export function validateEdlSegments(
+  segments: EDLSegment[],
+  clipsByHash: Record<string, ClipManifest>,
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const seg of segments) {
+    const clip = clipsByHash[seg.clip_hash];
+    if (!clip) {
+      errors[seg.segment_id] = 'Referenced clip is missing from workspace.';
+      continue;
+    }
+    if (Number.isNaN(seg.trim_start) || Number.isNaN(seg.trim_end)) {
+      errors[seg.segment_id] = 'Trim values must be valid numbers.';
+      continue;
+    }
+    if (seg.trim_start < 0) {
+      errors[seg.segment_id] = 'Trim start cannot be negative.';
+      continue;
+    }
+    if (seg.trim_end <= seg.trim_start) {
+      errors[seg.segment_id] = 'Trim end must be greater than trim start.';
+      continue;
+    }
+    if (seg.trim_end - seg.trim_start < 0.3) {
+      errors[seg.segment_id] = 'Segment must be at least 0.30s long.';
+      continue;
+    }
+    if (seg.trim_end > clip.duration_sec + 0.05) {
+      errors[seg.segment_id] = `Trim end (${seg.trim_end.toFixed(2)}s) exceeds clip duration (${clip.duration_sec.toFixed(2)}s).`;
+    }
+  }
+  return errors;
+}
+
+export const VIBE_PRESETS = [
+  {
+    id: 'POV: Hidden Luxury Escape',
+    label: 'POV: Hidden Luxury Escape',
+    subtitle: 'Aspirational reveal, clean understated text',
+  },
+  {
+    id: 'Fast Beat-Drop Montage',
+    label: 'Fast Beat-Drop Montage',
+    subtitle: 'High hook early, beat-synced cuts around drop',
+  },
+  {
+    id: 'Cozy Slow Morning',
+    label: 'Cozy Slow Morning',
+    subtitle: 'Relaxed pacing, soft fades, minimal text',
+  },
+  {
+    id: 'Food and Sunset Highlights',
+    label: 'Food & Sunset Highlights',
+    subtitle: 'Dining, golden hour, warm hospitality copy',
+  },
+] as const;
+
+export const SCENE_TAGS = [
+  'pool',
+  'mountain_view',
+  'dining',
+  'food',
+  'room_tour',
+  'bonfire',
+  'nature',
+  'architecture',
+  'spa',
+  'activity',
+  'people',
+  'sunset',
+  'other',
+] as const;

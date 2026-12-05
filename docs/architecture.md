@@ -1,0 +1,54 @@
+# Resort Reels Factory — Architecture Specification
+
+## Overview
+
+Resort Reels Factory is a local-first, model-agnostic AI short-form video studio that turns raw hospitality B-roll and a music track into beat-synchronized 9:16 vertical MP4 reels via an editable Edit Decision List (EDL).
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    UI["React + Vite Studio UI"] -->|"REST / TanStack Query"| API["FastAPI Backend"]
+    API --> AssetSvc["Asset & Cache Service"]
+    API --> EDLSvc["EDL & Template Service"]
+    API --> RenderSvc["Job Manager & FFmpeg Renderer"]
+
+    AssetSvc -->|"SHA-256"| Cache[("data/cache & library")]
+    AssetSvc --> Audio["audio_offline.py (librosa/soundfile)"]
+    AssetSvc --> Providers["AIProvider Abstraction"]
+    EDLSvc --> Providers
+    EDLSvc --> Cache
+
+    Providers --> Gemini["GeminiProvider (google-genai)"]
+    Providers --> Ollama["OllamaProvider (httpx local)"]
+    Providers --> Template["TemplateProvider (offline_template)"]
+
+    RenderSvc --> FFmpeg["FFmpeg / FFprobe Subprocess"]
+    FFmpeg --> Outputs[("data/outputs/<edl_id>.mp4")]
+```
+
+## Core Architecture Decisions
+
+### 1. Content-Addressed Caching & Atomic Persistence
+- **Identity**: Every uploaded clip and audio track is hashed incrementally (`64 KiB` chunks) with SHA-256. File content determines identity; display filenames live in `data/library/index.json` so re-uploading identical bytes under a new filename triggers a cache hit while displaying the current filename.
+- **Versioning**: Every cached JSON carries `schema_version`, `analysis_version`, `created_at`, `provider`, and `model`. If a version mismatch occurs, older cache files are preserved in `data/cache/archive/` before storing the new manifest.
+- **Atomicity**: All JSON writes write to a temporary file in the destination directory, flush + `os.fsync`, and swap via `os.replace`.
+
+### 2. Strict Pydantic v2 Contracts
+- All schemas use `ConfigDict(extra="forbid")`.
+- AI providers populate internal draft schemas (`ClipAnalysisDraft`, `EDLDraft`) that contain only semantic/creative decisions.
+- The backend assembles and validates the public contracts (`ClipManifest`, `AudioBeatMap`, `EditDecisionList`), enforcing server-owned hashes, filenames, durations, timestamps, and recalculated `total_duration_sec`.
+
+### 3. Provider Independence
+- `AIProvider` in `backend/providers/base.py` defines `analyze_clip`, `analyze_audio`, `direct_reel`, and `health_check`.
+- `gemini`: Uses `google-genai` Files API + `generate_content` with `response_mime_type="application/json"` and `response_schema`, deleting temporary remote files after use.
+- `ollama`: Extracts 3 keyframes (`10%`, `50%`, `90%`) via FFmpeg and sends them to `/api/chat` on `OLLAMA_BASE_URL` with JSON schema `format`. Verifies server and model availability upfront without silent fallback.
+- `offline_template`: Zero network or LLM calls. Uses cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDL templates with smart scene remapping. Supports manual tagging for unanalyzed footage.
+
+### 4. Local Beat Synchronization
+- `backend/audio_offline.py` runs locally regardless of provider using `librosa` and `soundfile`.
+- Separates raw `beat_timestamps` from musically spaced `cut_timestamps` and detects `drop_timestamp` from onset/RMS energy peaks.
+
+### 5. Automated FFmpeg Renderer & Background Jobs
+- Uses `subprocess` argument arrays (`shell=False`) exclusively.
+- Normalizes clips to `1080x1920` (center-cropped 9:16), `30 fps`, `yuv420p`, H.264 (`libx264`), strips source audio, wraps UTF-8 text in Python into temp `textfile`s for `drawtext`, applies `cut`, `fade` (~0.25s `xfade` with duration overlap compensation), or `zoom_in`, loops/trims user audio with a 1s fade-out, encodes AAC, and validates the output with `ffprobe` before marking jobs `completed`.

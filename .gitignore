@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# Local Data, Media, Cache, Outputs (never commit user assets or generated videos)
+data/
+!data/.gitkeep
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

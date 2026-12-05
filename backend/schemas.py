@@ -1,0 +1,449 @@
+"""Strict Pydantic v2 data contracts for Resort Reels Factory."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+ProviderId = Literal["gemini", "ollama", "offline_template"]
+TextSafeZone = Literal["top", "center", "bottom"]
+TransitionType = Literal["cut", "fade", "zoom_in"]
+JobStatus = Literal["queued", "preparing", "rendering", "validating", "completed", "failed"]
+
+SUGGESTED_SCENE_TAGS = (
+    "pool",
+    "mountain_view",
+    "dining",
+    "food",
+    "room_tour",
+    "bonfire",
+    "nature",
+    "architecture",
+    "spa",
+    "activity",
+    "people",
+    "sunset",
+    "other",
+)
+
+SceneTagDraft = Literal[
+    "pool",
+    "mountain_view",
+    "dining",
+    "food",
+    "room_tour",
+    "bonfire",
+    "nature",
+    "architecture",
+    "spa",
+    "activity",
+    "people",
+    "sunset",
+    "other",
+]
+
+CameraMotionDraft = Literal[
+    "static",
+    "pan",
+    "tilt",
+    "tracking",
+    "handheld",
+    "drone",
+    "zoom",
+    "unknown",
+]
+
+VIBE_PRESETS = (
+    "POV: Hidden Luxury Escape",
+    "Fast Beat-Drop Montage",
+    "Cozy Slow Morning",
+    "Food and Sunset Highlights",
+)
+
+FADE_TRANSITION_SEC = 0.25
+
+
+def utc_now() -> datetime:
+    """Return timezone-aware UTC timestamp."""
+    return datetime.now(timezone.utc)
+
+
+def normalize_vibe(vibe: str) -> str:
+    """Normalize display aliases for built-in creative vibe presets."""
+    cleaned = vibe.strip()
+    aliases = {
+        "pov: hidden luxury escape": "POV: Hidden Luxury Escape",
+        "luxury escape": "POV: Hidden Luxury Escape",
+        "luxury_escape": "POV: Hidden Luxury Escape",
+        "fast beat-drop montage": "Fast Beat-Drop Montage",
+        "fast montage": "Fast Beat-Drop Montage",
+        "fast_montage": "Fast Beat-Drop Montage",
+        "cozy slow morning": "Cozy Slow Morning",
+        "slow morning": "Cozy Slow Morning",
+        "slow_morning": "Cozy Slow Morning",
+        "food and sunset highlights": "Food and Sunset Highlights",
+        "food & sunset highlights": "Food and Sunset Highlights",
+        "food and sunset": "Food and Sunset Highlights",
+        "food_and_sunset": "Food and Sunset Highlights",
+        "nature and relaxation": "Nature and Relaxation",
+        "nature_and_relaxation": "Nature and Relaxation",
+    }
+    return aliases.get(cleaned.lower(), cleaned)
+
+
+def calculate_edl_duration(
+    segments: list[EDLSegment],
+    fade_duration_sec: float = FADE_TRANSITION_SEC,
+) -> float:
+    """Compute exact rendered video duration accounting for fade crossfade overlaps."""
+    if not segments:
+        return 0.0
+    total = 0.0
+    for idx, seg in enumerate(segments):
+        seg_dur = seg.trim_end - seg.trim_start
+        if idx > 0 and seg.transition == "fade":
+            prev_dur = segments[idx - 1].trim_end - segments[idx - 1].trim_start
+            effective_overlap = min(fade_duration_sec, prev_dur * 0.4, seg_dur * 0.4)
+            total += seg_dur - effective_overlap
+        else:
+            total += seg_dur
+    return round(max(0.0, total), 3)
+
+
+# ---------------------------------------------------------------------------
+# AI-facing Draft Schemas (never trusted for hashes, filenames, or durations)
+# ---------------------------------------------------------------------------
+
+
+class ClipAnalysisDraft(BaseModel):
+    """Structured semantic output expected from vision AI providers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scene_tag: SceneTagDraft
+    mood: str = Field(min_length=1, max_length=64)
+    camera_motion: CameraMotionDraft
+    hook_score: int = Field(ge=1, le=10)
+    best_segment_start: float = Field(ge=0.0)
+    best_segment_end: float = Field(ge=0.1)
+    text_safe_zone: TextSafeZone
+    visual_summary: str = Field(min_length=3, max_length=400)
+
+
+class EDLSegmentDraft(BaseModel):
+    """Single segment proposal returned by an AI provider."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    clip_hash: str = Field(min_length=8, max_length=64)
+    trim_start: float = Field(ge=0.0)
+    trim_end: float = Field(ge=0.1)
+    transition: TransitionType
+    overlay_text: str = Field(default="", max_length=120)
+    text_position: TextSafeZone
+
+
+class EDLDraft(BaseModel):
+    """Structured EDL creative plan returned by an AI provider."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    template_name: str = Field(min_length=2, max_length=120)
+    hook_caption: str = Field(min_length=1, max_length=160)
+    social_post_caption: str = Field(min_length=1, max_length=1000)
+    hashtags: list[str] = Field(min_length=1, max_length=15)
+    segments: list[EDLSegmentDraft] = Field(min_length=1, max_length=30)
+
+
+# ---------------------------------------------------------------------------
+# Public Application Contracts
+# ---------------------------------------------------------------------------
+
+
+class ClipManifest(BaseModel):
+    """Validated, content-addressed manifest for an uploaded video clip."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    clip_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    filename: str = Field(min_length=1, max_length=255)
+    duration_sec: float = Field(gt=0.0)
+    scene_tag: str = Field(min_length=1, max_length=64)
+    mood: str = Field(min_length=1, max_length=64)
+    camera_motion: str = Field(min_length=1, max_length=32)
+    hook_score: int = Field(ge=1, le=10)
+    best_segment_start: float = Field(ge=0.0)
+    best_segment_end: float = Field(gt=0.0)
+    text_safe_zone: TextSafeZone
+    visual_summary: str = Field(min_length=1, max_length=500)
+
+    # Server / Cache Metadata
+    analyzed: bool = True
+    manually_tagged: bool = False
+    width: int | None = Field(default=None, gt=0)
+    height: int | None = Field(default=None, gt=0)
+    fps: float | None = Field(default=None, gt=0.0)
+    schema_version: int = Field(default=1, ge=1)
+    analysis_version: int = Field(default=1, ge=1)
+    provider: ProviderId
+    model: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_segment_bounds(self) -> ClipManifest:
+        if self.best_segment_start < 0:
+            raise ValueError("best_segment_start cannot be negative")
+        if self.best_segment_end <= self.best_segment_start:
+            raise ValueError("best_segment_end must be greater than best_segment_start")
+        if self.best_segment_end > self.duration_sec + 1e-3:
+            raise ValueError("best_segment_end cannot exceed clip duration_sec")
+        if self.best_segment_end > self.duration_sec:
+            self.best_segment_end = round(self.duration_sec, 3)
+        return self
+
+
+class AudioBeatMap(BaseModel):
+    """Validated local acoustic and beat analysis for an uploaded audio track."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    filename: str = Field(min_length=1, max_length=255)
+    duration_sec: float = Field(gt=0.0)
+    bpm: float | None = Field(default=None, gt=0.0)
+    mood: str = Field(min_length=1, max_length=64)
+    beat_timestamps: list[float] = Field(default_factory=list)
+    cut_timestamps: list[float] = Field(default_factory=list)
+    drop_timestamp: float | None = Field(default=None, ge=0.0)
+
+    # Additional acoustic / cache metadata
+    energy_profile: str = Field(default="moderate", min_length=1, max_length=32)
+    warnings: list[str] = Field(default_factory=list)
+    schema_version: int = Field(default=1, ge=1)
+    analysis_version: int = Field(default=1, ge=1)
+    provider: ProviderId = "offline_template"
+    model: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("beat_timestamps", "cut_timestamps")
+    @classmethod
+    def check_timestamps_ordered(cls, values: list[float]) -> list[float]:
+        for idx, ts in enumerate(values):
+            if ts < 0.0:
+                raise ValueError("Timestamps must be non-negative")
+            if idx > 0 and ts < values[idx - 1]:
+                raise ValueError("Timestamps must be chronologically ordered")
+        return values
+
+    @model_validator(mode="after")
+    def check_timestamps_within_duration(self) -> AudioBeatMap:
+        limit = self.duration_sec + 1e-3
+        for ts in self.beat_timestamps:
+            if ts > limit:
+                raise ValueError("beat_timestamps cannot exceed audio duration_sec")
+        for ts in self.cut_timestamps:
+            if ts > limit:
+                raise ValueError("cut_timestamps cannot exceed audio duration_sec")
+        if self.drop_timestamp is not None and self.drop_timestamp > limit:
+            raise ValueError("drop_timestamp cannot exceed audio duration_sec")
+        return self
+
+
+class EDLSegment(BaseModel):
+    """Validated timeline segment inside an Edit Decision List."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    segment_id: str = Field(min_length=1, max_length=64)
+    clip_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    trim_start: float = Field(ge=0.0)
+    trim_end: float = Field(gt=0.0)
+    transition: TransitionType = "cut"
+    overlay_text: str = Field(default="", max_length=120)
+    text_position: TextSafeZone = "center"
+
+    @model_validator(mode="after")
+    def validate_trim_range(self) -> EDLSegment:
+        if self.trim_end <= self.trim_start:
+            raise ValueError("trim_end must be greater than trim_start")
+        return self
+
+
+class EditDecisionList(BaseModel):
+    """Validated, editable, and template-reusable Edit Decision List."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    edl_id: str = Field(min_length=1, max_length=64)
+    template_name: str = Field(min_length=1, max_length=120)
+    target_vibe: str = Field(min_length=1, max_length=100)
+    target_duration_sec: int = Field(ge=5, le=180)
+    total_duration_sec: float = Field(gt=0.0)
+    hook_caption: str = Field(default="", max_length=160)
+    social_post_caption: str = Field(default="", max_length=1200)
+    hashtags: list[str] = Field(default_factory=list, max_length=20)
+    segments: list[EDLSegment] = Field(min_length=1)
+
+    # Server / Template Metadata
+    audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    is_saved_template: bool = False
+    notes: list[str] = Field(default_factory=list)
+    schema_version: int = Field(default=1, ge=1)
+    provider: ProviderId
+    model: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("hashtags")
+    @classmethod
+    def normalize_hashtags(cls, tags: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for tag in tags:
+            cleaned = tag.strip().replace(" ", "")
+            if not cleaned:
+                continue
+            if not cleaned.startswith("#"):
+                cleaned = f"#{cleaned}"
+            if cleaned not in normalized:
+                normalized.append(cleaned)
+        return normalized
+
+    @model_validator(mode="after")
+    def reconcile_total_duration(self) -> EditDecisionList:
+        self.total_duration_sec = calculate_edl_duration(self.segments)
+        if self.total_duration_sec <= 0.0:
+            raise ValueError("total_duration_sec must be positive")
+        return self
+
+
+# ---------------------------------------------------------------------------
+# API / Persistence Support Schemas
+# ---------------------------------------------------------------------------
+
+
+class LibraryClipEntry(BaseModel):
+    """Display metadata & active filename mapping stored in library/index.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    clip_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    latest_filename: str
+    stored_path: str
+    thumbnail_path: str | None = None
+    uploaded_at: datetime = Field(default_factory=utc_now)
+    last_seen_at: datetime = Field(default_factory=utc_now)
+
+
+class LibraryAudioEntry(BaseModel):
+    """Display metadata & active filename mapping for uploaded audio tracks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    latest_filename: str
+    stored_path: str
+    uploaded_at: datetime = Field(default_factory=utc_now)
+    last_seen_at: datetime = Field(default_factory=utc_now)
+
+
+class LibraryIndex(BaseModel):
+    """Persistent index of uploaded assets across restarts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int = 1
+    clips: dict[str, LibraryClipEntry] = Field(default_factory=dict)
+    audio: dict[str, LibraryAudioEntry] = Field(default_factory=dict)
+
+
+class UsageStats(BaseModel):
+    """Persisted cache and AI usage counters."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cache_hits: int = 0
+    cache_misses: int = 0
+    gemini_model_requests: int = 0
+    gemini_file_uploads: int = 0
+    ollama_requests: int = 0
+    videos_rendered: int = 0
+
+
+class RenderJobRecord(BaseModel):
+    """Persistent state for an asynchronous FFmpeg render job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: str
+    edl_id: str
+    status: JobStatus = "queued"
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    message: str = "Queued for rendering"
+    error: str | None = None
+    output_filename: str | None = None
+    output_url: str | None = None
+    duration_sec: float | None = None
+    file_size_bytes: int | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class ClipUploadItem(BaseModel):
+    """Response item for each uploaded video clip."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    manifest: ClipManifest
+    cache_hit: bool
+    asset_url: str
+    thumbnail_url: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class AudioUploadResponse(BaseModel):
+    """Response payload for uploaded audio track."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    beat_map: AudioBeatMap
+    cache_hit: bool
+    asset_url: str
+    warnings: list[str] = Field(default_factory=list)
+
+
+class GenerateEDLRequest(BaseModel):
+    """Request body for POST /api/generate-edl."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    clip_hashes: list[str] = Field(min_length=1)
+    audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    vibe: str = Field(min_length=1, max_length=100)
+    target_duration: Literal[15, 30] = 15
+    provider: ProviderId | None = None
+    template_id: str | None = None
+
+
+class ManualTagRequest(BaseModel):
+    """Request body for manual scene tagging (especially in Offline Mode)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scene_tag: str = Field(min_length=1, max_length=64)
+    mood: str = Field(min_length=1, max_length=64)
+    camera_motion: str = Field(default="unknown", min_length=1, max_length=32)
+    hook_score: int = Field(default=7, ge=1, le=10)
+    best_segment_start: float = Field(default=0.0, ge=0.0)
+    best_segment_end: float | None = Field(default=None, gt=0.0)
+    text_safe_zone: TextSafeZone = "center"
+    visual_summary: str = Field(min_length=3, max_length=500)
+
+
+class SaveTemplateRequest(BaseModel):
+    """Request body for saving a user-modified EDL as a reusable template."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    edl: EditDecisionList
+    template_name: str | None = Field(default=None, min_length=1, max_length=120)

@@ -1,0 +1,132 @@
+import { Clapperboard, Database, FolderOpen, Settings, Sparkles, Wifi, WifiOff } from 'lucide-react';
+import type { HealthResponse, ProviderId, UsageAndCacheStats } from '../types/api';
+
+interface TopNavProps {
+  health: HealthResponse | undefined;
+  activeProvider: ProviderId;
+  stats: UsageAndCacheStats | undefined;
+  isSwitchingProvider: boolean;
+  onSwitchProvider: (provider: ProviderId) => void;
+  onOpenLibrary: () => void;
+  onOpenSettings: () => void;
+}
+
+const PROVIDER_LABELS: Record<ProviderId, string> = {
+  gemini: 'Gemini Cloud',
+  ollama: 'Ollama Local',
+  offline_template: 'Offline Template',
+};
+
+export function TopNav({
+  health,
+  activeProvider,
+  stats,
+  isSwitchingProvider,
+  onSwitchProvider,
+  onOpenLibrary,
+  onOpenSettings,
+}: TopNavProps) {
+  const providerStatus = health?.providers?.[activeProvider];
+  const isAvailable = providerStatus?.available ?? false;
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md">
+      <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-3">
+        {/* Branding */}
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-400">
+            <Clapperboard className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-sm font-semibold tracking-tight text-zinc-100">Resort Reels Factory</h1>
+            <p className="text-xs text-zinc-400">Local-First Hospitality Video Studio</p>
+          </div>
+        </div>
+
+        {/* Live Cache & API Telemetry (derived exclusively from backend stats) */}
+        <div className="hidden flex-wrap items-center gap-2 xl:flex">
+          <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
+            <Database className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="font-medium text-zinc-100">{stats?.cached_clips ?? 0}</span>
+            <span className="text-zinc-400">Clips Cached</span>
+          </div>
+          <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
+            <span className="font-medium text-zinc-100">{stats?.cached_audio ?? 0}</span>
+            <span className="text-zinc-400">Audio Cached</span>
+          </div>
+          <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            <span className="font-medium text-zinc-100">{stats?.cache_hits ?? 0}</span>
+            <span className="text-zinc-400">Cache Hits</span>
+            <span className="text-zinc-600">·</span>
+            <span className="text-emerald-400">
+              {stats?.gemini_model_requests ?? 0} Cloud Requests
+            </span>
+          </div>
+        </div>
+
+        {/* Provider Switcher, Status & Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5">
+            <label htmlFor="provider-select" className="text-xs font-medium text-zinc-400">
+              AI Provider
+            </label>
+            <select
+              id="provider-select"
+              aria-label="Active AI Provider"
+              value={activeProvider}
+              disabled={isSwitchingProvider}
+              onChange={(e) => onSwitchProvider(e.target.value as ProviderId)}
+              className="rounded bg-zinc-950 px-2 py-1 text-xs font-medium text-zinc-100 outline-none ring-1 ring-zinc-700 focus:ring-amber-500"
+            >
+              <option value="gemini">{PROVIDER_LABELS.gemini}</option>
+              <option value="ollama">{PROVIDER_LABELS.ollama}</option>
+              <option value="offline_template">{PROVIDER_LABELS.offline_template}</option>
+            </select>
+
+            <span
+              title={providerStatus?.message ?? 'Checking provider status...'}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
+                activeProvider === 'offline_template'
+                  ? 'bg-zinc-800 text-zinc-200'
+                  : isAvailable
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-rose-500/15 text-rose-300'
+              }`}
+            >
+              {activeProvider === 'offline_template' ? (
+                <WifiOff className="h-3 w-3" />
+              ) : (
+                <Wifi className="h-3 w-3" />
+              )}
+              {activeProvider === 'offline_template'
+                ? 'Offline Ready'
+                : isAvailable
+                  ? 'Connected'
+                  : 'Unavailable'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenLibrary}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
+            Library ({stats?.saved_templates ?? 0})
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Open Settings"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            Settings
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

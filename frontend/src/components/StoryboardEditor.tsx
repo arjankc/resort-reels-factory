@@ -1,0 +1,535 @@
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  BookmarkPlus,
+  Plus,
+  Sparkles,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
+import type {
+  AudioBeatMap,
+  ClipItem,
+  ClipManifest,
+  EDLSegment,
+  EditDecisionList,
+  ProviderId,
+  TextSafeZone,
+  TransitionType,
+} from '../types/api';
+import { VIBE_PRESETS, calculateEdlDuration, validateEdlSegments } from '../utils/edl';
+
+interface StoryboardEditorProps {
+  clips: ClipItem[];
+  selectedHashes: Set<string>;
+  audio: AudioBeatMap | null;
+  edl: EditDecisionList | null;
+  templates: EditDecisionList[];
+  vibe: string;
+  targetDuration: 15 | 30;
+  providerOverride: ProviderId | '';
+  selectedTemplateId: string;
+  isGenerating: boolean;
+  isSavingTemplate: boolean;
+  generateError: string | null;
+  onChangeVibe: (vibe: string) => void;
+  onChangeDuration: (duration: 15 | 30) => void;
+  onChangeProviderOverride: (provider: ProviderId | '') => void;
+  onChangeTemplateId: (templateId: string) => void;
+  onGenerateEdl: () => void;
+  onUpdateEdl: (next: EditDecisionList) => void;
+  onSaveTemplate: (name: string) => Promise<void>;
+}
+
+export function StoryboardEditor({
+  clips,
+  selectedHashes,
+  audio,
+  edl,
+  templates,
+  vibe,
+  targetDuration,
+  providerOverride,
+  selectedTemplateId,
+  isGenerating,
+  isSavingTemplate,
+  generateError,
+  onChangeVibe,
+  onChangeDuration,
+  onChangeProviderOverride,
+  onChangeTemplateId,
+  onGenerateEdl,
+  onUpdateEdl,
+  onSaveTemplate,
+}: StoryboardEditorProps) {
+  const [saveName, setSaveName] = useState('');
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  const clipsByHash: Record<string, ClipManifest> = {};
+  const thumbsByHash: Record<string, string | null> = {};
+  for (const item of clips) {
+    clipsByHash[item.manifest.clip_hash] = item.manifest;
+    thumbsByHash[item.manifest.clip_hash] = item.thumbnail_url;
+  }
+
+  const segmentErrors = edl ? validateEdlSegments(edl.segments, clipsByHash) : {};
+  const canGenerate = selectedHashes.size > 0 && audio !== null && !isGenerating;
+
+  const updateSegments = (segments: EDLSegment[]) => {
+    if (!edl) return;
+    onUpdateEdl({
+      ...edl,
+      segments,
+      total_duration_sec: calculateEdlDuration(segments),
+    });
+  };
+
+  const handleMove = (idx: number, delta: -1 | 1) => {
+    if (!edl) return;
+    const target = idx + delta;
+    if (target < 0 || target >= edl.segments.length) return;
+    const copy = [...edl.segments];
+    const [removed] = copy.splice(idx, 1);
+    copy.splice(target, 0, removed);
+    updateSegments(copy);
+  };
+
+  const handlePatchSegment = (idx: number, patch: Partial<EDLSegment>) => {
+    if (!edl) return;
+    const copy = edl.segments.map((seg, i) => (i === idx ? { ...seg, ...patch } : seg));
+    updateSegments(copy);
+  };
+
+  const handleRemoveSegment = (idx: number) => {
+    if (!edl || edl.segments.length <= 1) return;
+    updateSegments(edl.segments.filter((_, i) => i !== idx));
+  };
+
+  const handleAddSegment = () => {
+    if (!edl || clips.length === 0) return;
+    const preferredPool = clips.filter((c) => selectedHashes.has(c.manifest.clip_hash));
+    const source = (preferredPool.length > 0 ? preferredPool : clips)[0].manifest;
+    const trimEnd = Math.min(source.duration_sec, Math.max(1.5, source.best_segment_end));
+    const trimStart = Math.max(0, Math.min(source.best_segment_start, trimEnd - 0.5));
+    const nextSeg: EDLSegment = {
+      segment_id: `seg_${Date.now().toString(36)}`,
+      clip_hash: source.clip_hash,
+      trim_start: Number(trimStart.toFixed(2)),
+      trim_end: Number(trimEnd.toFixed(2)),
+      transition: 'cut',
+      overlay_text: '',
+      text_position: source.text_safe_zone,
+    };
+    updateSegments([...edl.segments, nextSeg]);
+  };
+
+  const handleSaveRecipe = async () => {
+    if (!edl) return;
+    const name = saveName.trim() || `${edl.target_vibe} Recipe`;
+    await onSaveTemplate(name);
+    setSavedNotice(`Saved "${name}" to templates`);
+    setTimeout(() => setSavedNotice(null), 3000);
+  };
+
+  // Cumulative segment positions for beat alignment bar
+  const segmentTimelineBlocks: Array<{ id: string; start: number; end: number; transition: TransitionType }> = [];
+  if (edl) {
+    let cursor = 0;
+    for (let i = 0; i < edl.segments.length; i++) {
+      const seg = edl.segments[i];
+      const dur = Math.max(0.1, seg.trim_end - seg.trim_start);
+      const overlap = i > 0 && seg.transition === 'fade' ? Math.min(0.25, dur * 0.4) : 0;
+      const start = Math.max(0, cursor - overlap);
+      const end = start + dur;
+      segmentTimelineBlocks.push({ id: seg.segment_id, start, end, transition: seg.transition });
+      cursor = end;
+    }
+  }
+
+  return (
+    <section className="flex flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/60">
+      {/* Creative Controls */}
+      <div className="border-b border-zinc-800/80 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wand2 className="h-4 w-4 text-amber-400" />
+            <h2 className="text-sm font-semibold text-zinc-100">Creative Direction & Storyboard</h2>
+          </div>
+          {edl && (
+            <span className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs font-mono text-zinc-300">
+              {edl.total_duration_sec.toFixed(2)}s / {edl.target_duration_sec}s target
+            </span>
+          )}
+        </div>
+
+        {/* Vibe Preset Grid */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {VIBE_PRESETS.map((preset) => {
+            const active = vibe === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onChangeVibe(preset.id)}
+                className={`rounded-lg border px-3 py-2 text-left transition ${
+                  active
+                    ? 'border-amber-500/70 bg-amber-500/10 text-zinc-100'
+                    : 'border-zinc-800 bg-zinc-950/60 text-zinc-300 hover:border-zinc-700'
+                }`}
+              >
+                <div className="text-xs font-semibold">{preset.label}</div>
+                <div className="mt-0.5 text-[11px] text-zinc-400">{preset.subtitle}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Duration, Optional Template/Provider Override & Generate CTA */}
+        <div className="mt-3 flex flex-wrap items-center gap-2.5">
+          <div className="flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            {([15, 30] as const).map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => onChangeDuration(sec)}
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                  targetDuration === sec
+                    ? 'bg-amber-500 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                {sec}s
+              </button>
+            ))}
+          </div>
+
+          <select
+            aria-label="Override provider for this EDL"
+            value={providerOverride}
+            onChange={(e) => onChangeProviderOverride(e.target.value as ProviderId | '')}
+            className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200"
+          >
+            <option value="">Use Active Provider</option>
+            <option value="gemini">Override: Gemini</option>
+            <option value="ollama">Override: Ollama</option>
+            <option value="offline_template">Override: Offline Template</option>
+          </select>
+
+          {templates.length > 0 && (
+            <select
+              aria-label="Seed from saved template"
+              value={selectedTemplateId}
+              onChange={(e) => onChangeTemplateId(e.target.value)}
+              className="max-w-[180px] rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200"
+            >
+              <option value="">Auto Template</option>
+              {templates.map((t) => (
+                <option key={t.edl_id} value={t.edl_id}>
+                  {t.template_name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            disabled={!canGenerate}
+            onClick={onGenerateEdl}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {isGenerating ? 'Directing Reel...' : 'Generate Edit Plan'}
+          </button>
+        </div>
+
+        {generateError && (
+          <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {generateError}
+          </div>
+        )}
+      </div>
+
+      {/* Storyboard Body */}
+      <div className="flex-1 space-y-4 p-4">
+        {!edl ? (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-950/50 px-6 py-14 text-center">
+            <Wand2 className="mb-2 h-6 w-6 text-zinc-500" />
+            <p className="text-sm font-medium text-zinc-200">No Edit Decision List generated yet</p>
+            <p className="mt-1 max-w-md text-xs text-zinc-500">
+              Select at least one resort video clip and one music track on the left, choose a creative vibe, and click{' '}
+              <span className="text-amber-300">Generate Edit Plan</span>.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Adaptation / Provider Notes */}
+            {edl.notes.length > 0 && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                {edl.notes.map((n, i) => (
+                  <p key={i}>{n}</p>
+                ))}
+              </div>
+            )}
+
+            {/* Beat-Aligned Timeline Overview */}
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/90 p-3">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Beat & Segment Alignment ({edl.segments.length} segments)</span>
+                <span className="font-mono text-zinc-300">
+                  Generated by {edl.provider}
+                  {edl.model ? ` (${edl.model})` : ''}
+                </span>
+              </div>
+              <div className="relative h-9 w-full overflow-hidden rounded border border-zinc-800 bg-zinc-900">
+                {segmentTimelineBlocks.map((blk, i) => {
+                  const total = Math.max(edl.total_duration_sec, 1);
+                  const leftPct = (blk.start / total) * 100;
+                  const widthPct = ((blk.end - blk.start) / total) * 100;
+                  return (
+                    <div
+                      key={blk.id}
+                      style={{ left: `${leftPct}%`, width: `${Math.max(2, widthPct)}%` }}
+                      className={`absolute bottom-1 top-1 flex items-center justify-center rounded border px-1 text-[10px] font-semibold ${
+                        i % 2 === 0
+                          ? 'border-amber-500/40 bg-amber-500/20 text-amber-200'
+                          : 'border-sky-500/40 bg-sky-500/20 text-sky-200'
+                      }`}
+                      title={`Seg ${i + 1}: ${blk.start.toFixed(2)}s - ${blk.end.toFixed(2)}s (${blk.transition})`}
+                    >
+                      #{i + 1}
+                    </div>
+                  );
+                })}
+                {audio?.cut_timestamps
+                  .filter((c) => c <= edl.total_duration_sec)
+                  .map((c, idx) => (
+                    <div
+                      key={`cut-${idx}`}
+                      style={{ left: `${(c / Math.max(edl.total_duration_sec, 1)) * 100}%` }}
+                      className="pointer-events-none absolute bottom-0 top-0 w-px bg-white/40"
+                    />
+                  ))}
+                {audio?.drop_timestamp !== null &&
+                  audio?.drop_timestamp !== undefined &&
+                  audio.drop_timestamp <= edl.total_duration_sec && (
+                    <div
+                      style={{ left: `${(audio.drop_timestamp / Math.max(edl.total_duration_sec, 1)) * 100}%` }}
+                      title={`Drop @ ${audio.drop_timestamp.toFixed(2)}s`}
+                      className="pointer-events-none absolute bottom-0 top-0 w-0.5 bg-emerald-400"
+                    />
+                  )}
+              </div>
+            </div>
+
+            {/* Editable Segment Cards */}
+            <div className="space-y-2.5">
+              {edl.segments.map((seg, idx) => {
+                const clip = clipsByHash[seg.clip_hash];
+                const thumb = thumbsByHash[seg.clip_hash];
+                const segErr = segmentErrors[seg.segment_id];
+                const segDur = Math.max(0, seg.trim_end - seg.trim_start);
+
+                return (
+                  <div
+                    key={seg.segment_id}
+                    className={`rounded-lg border p-3 ${
+                      segErr ? 'border-rose-500/50 bg-rose-950/20' : 'border-zinc-800 bg-zinc-950/75'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start gap-3">
+                      {/* Segment Number + Thumbnail */}
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-800 text-xs font-semibold text-zinc-200">
+                          {idx + 1}
+                        </span>
+                        <div className="h-14 w-10 overflow-hidden rounded border border-zinc-800 bg-zinc-900">
+                          {thumb ? (
+                            <img src={thumb} alt={clip?.filename ?? seg.clip_hash} className="h-full w-full object-cover" />
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {/* Controls Grid */}
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <select
+                            aria-label={`Clip for segment ${idx + 1}`}
+                            value={seg.clip_hash}
+                            onChange={(e) => {
+                              const newClip = clipsByHash[e.target.value];
+                              if (!newClip) return;
+                              const maxEnd = Math.min(newClip.duration_sec, seg.trim_end - seg.trim_start);
+                              handlePatchSegment(idx, {
+                                clip_hash: newClip.clip_hash,
+                                trim_start: 0,
+                                trim_end: Number(Math.max(0.8, maxEnd).toFixed(2)),
+                              });
+                            }}
+                            className="max-w-[230px] rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-medium text-zinc-100"
+                          >
+                            {clips.map((c) => (
+                              <option key={c.manifest.clip_hash} value={c.manifest.clip_hash}>
+                                {c.manifest.filename} ({c.manifest.scene_tag}, {c.manifest.duration_sec.toFixed(1)}s)
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="flex items-center gap-1">
+                            <span className="mr-1 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[11px] text-amber-300">
+                              {segDur.toFixed(2)}s
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Move segment ${idx + 1} up`}
+                              disabled={idx === 0}
+                              onClick={() => handleMove(idx, -1)}
+                              className="rounded border border-zinc-800 p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Move segment ${idx + 1} down`}
+                              disabled={idx === edl.segments.length - 1}
+                              onClick={() => handleMove(idx, 1)}
+                              className="rounded border border-zinc-800 p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Remove segment ${idx + 1}`}
+                              disabled={edl.segments.length <= 1}
+                              onClick={() => handleRemoveSegment(idx)}
+                              className="rounded border border-zinc-800 p-1 text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <div>
+                            <label className="mb-0.5 block text-[10px] text-zinc-500">Trim Start (s)</label>
+                            <input
+                              type="number"
+                              step={0.1}
+                              min={0}
+                              max={clip?.duration_sec ?? 60}
+                              aria-label={`Trim start segment ${idx + 1}`}
+                              value={seg.trim_start}
+                              onChange={(e) => handlePatchSegment(idx, { trim_start: Number(e.target.value) })}
+                              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-100"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[10px] text-zinc-500">
+                              Trim End (max {clip ? clip.duration_sec.toFixed(1) : '?'}s)
+                            </label>
+                            <input
+                              type="number"
+                              step={0.1}
+                              min={0.1}
+                              max={clip?.duration_sec ?? 60}
+                              aria-label={`Trim end segment ${idx + 1}`}
+                              value={seg.trim_end}
+                              onChange={(e) => handlePatchSegment(idx, { trim_end: Number(e.target.value) })}
+                              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-100"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[10px] text-zinc-500">Transition</label>
+                            <select
+                              aria-label={`Transition segment ${idx + 1}`}
+                              value={seg.transition}
+                              onChange={(e) =>
+                                handlePatchSegment(idx, { transition: e.target.value as TransitionType })
+                              }
+                              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                            >
+                              <option value="cut">Hard Cut</option>
+                              <option value="fade">Crossfade (0.25s)</option>
+                              <option value="zoom_in">Zoom In</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[10px] text-zinc-500">Text Position</label>
+                            <select
+                              aria-label={`Text position segment ${idx + 1}`}
+                              value={seg.text_position}
+                              onChange={(e) =>
+                                handlePatchSegment(idx, { text_position: e.target.value as TextSafeZone })
+                              }
+                              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                            >
+                              <option value="top">Top</option>
+                              <option value="center">Center</option>
+                              <option value="bottom">Bottom</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <input
+                            type="text"
+                            placeholder="On-screen overlay text (leave blank for clean shot)..."
+                            aria-label={`Overlay text segment ${idx + 1}`}
+                            value={seg.overlay_text}
+                            onChange={(e) => handlePatchSegment(idx, { overlay_text: e.target.value })}
+                            className="w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-600"
+                          />
+                        </div>
+
+                        {segErr && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-rose-300">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{segErr}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Add Segment & Save Recipe Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-3">
+              <button
+                type="button"
+                onClick={handleAddSegment}
+                disabled={clips.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Segment
+              </button>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Recipe name..."
+                  value={saveName}
+                  onChange={(e) => setSaveName(e.target.value)}
+                  className="w-40 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600"
+                />
+                <button
+                  type="button"
+                  disabled={isSavingTemplate || Object.keys(segmentErrors).length > 0}
+                  onClick={handleSaveRecipe}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  {isSavingTemplate ? 'Saving...' : 'Save Recipe'}
+                </button>
+              </div>
+            </div>
+            {savedNotice && <p className="text-right text-xs text-emerald-400">{savedNotice}</p>}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}

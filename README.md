@@ -1,0 +1,188 @@
+# Resort Reels Factory
+
+**Local-first AI-powered short-form video creation studio for hospitality, resort, restaurant, and tourism marketing.**
+
+Resort Reels Factory converts raw B-roll footage (5–15s clips), a user-supplied music track, and a creative direction preset into beat-synchronized **1080×1920 (9:16)** vertical MP4 reels complete with opening hooks, on-screen text overlays, social media captions, hashtags, and reusable editing templates.
+
+> **Core Product Principle:** AI generates an editable first draft—an **Edit Decision List (EDL)**—not an untouchable final render. Every clip, trim, transition, overlay text, and caption can be inspected and modified in the storyboard before rendering.
+
+---
+
+## Architecture
+
+- **Frontend (`frontend/`)**: React 18 + Vite + TypeScript + Tailwind CSS + TanStack Query dark-mode Creator Studio with a three-column layout (Asset Bin & Audio Workspace, Beat-Aligned Storyboard Editor, 9:16 Preview & Export).
+- **Backend (`backend/`)**: FastAPI + Pydantic v2 (`extra="forbid"`) exposing upload, analysis, library reconstruction, template persistence, async render job tracking, and safe media-serving endpoints.
+- **Model-Agnostic Provider Layer (`backend/providers/`)**:
+  - `gemini`: Uses the official `google-genai` SDK (`gemini-4-hydrogen` default), Files API upload + `ACTIVE` polling, structured `response_schema`, and automatic remote file cleanup.
+  - `ollama`: Uses `httpx` against local `OLLAMA_BASE_URL` (`qwen2.5vl:3b` for 3-keyframe FFmpeg vision analysis, `qwen2.5:3b` for EDL planning) with explicit diagnostics if the server or models are missing.
+  - `offline_template`: Zero network calls and zero LLM calls. Operates strictly from cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDLs with smart scene remapping.
+- **Content-Addressed Cache (`backend/cache_store.py`)**: Streams uploaded media in chunks to compute SHA-256 digests (`data/cache/clips/<sha256>.json`, `data/cache/audio/<sha256>.json`, `data/cache/templates/<edl_id>.json`). Atomic writes (`NamedTemporaryFile` + `fsync` + `os.replace`) and schema/analysis version archiving prevent partial writes or stale cache collisions.
+- **Deterministic Local Audio Analysis (`backend/audio_offline.py`)**: Shared across all providers using `librosa` and `soundfile` to extract BPM, onset strength, `beat_timestamps`, musically spaced `cut_timestamps`, energy profile, and `drop_timestamp`.
+- **Automated FFmpeg Renderer (`backend/renderer.py`)**: Subprocess-only (`shell=False`) FFmpeg pipeline normalizing arbitrary source aspect ratios to `1080×1920` 30fps `yuv420p` H.264 + AAC, applying Python-wrapped UTF-8 `drawtext` overlays, `cut` / `0.25s fade (xfade)` / `zoom_in` transitions, looped audio with 1s fade-out, and post-render `ffprobe` verification.
+
+```mermaid
+flowchart LR
+    UI["React + Vite Studio"] -->|"REST / TanStack Query"| API["FastAPI Backend"]
+    API --> AssetSvc["AssetService (SHA-256 + FFprobe)"]
+    API --> EDLSvc["EDL Service & Template Library"]
+    API --> Jobs["JobManager & ReelRenderer"]
+
+    AssetSvc --> Cache[("data/cache & library/index.json")]
+    AssetSvc --> Audio["audio_offline.py (librosa / soundfile)"]
+    AssetSvc --> Providers["AIProvider Interface"]
+    EDLSvc --> Providers
+    EDLSvc --> Cache
+
+    Providers --> Gemini["GeminiProvider (google-genai)"]
+    Providers --> Ollama["OllamaProvider (local httpx)"]
+    Providers --> Offline["TemplateProvider (offline_template)"]
+
+    Jobs --> FFmpeg["FFmpeg / FFprobe Subprocess"]
+    FFmpeg --> Outputs[("data/outputs/<edl_id>.mp4")]
+```
+
+---
+
+## Prerequisites
+
+- **Python 3.11+** (verified with Python 3.13.5)
+- **Node.js 20+** and **npm**
+- **FFmpeg** and **FFprobe** on `PATH` (with `libx264`, `aac`, and `drawtext` / `libfreetype`)
+- **Optional (Cloud AI)**: `GEMINI_API_KEY`
+- **Optional (Local AI)**: [Ollama](https://ollama.com/) running locally
+
+---
+
+## Setup Instructions
+
+### Windows (PowerShell)
+
+```powershell
+# 1. Open repository root
+cd "c:\Repos\Reels Factory"
+
+# 2. Create Python virtual environment and install backend dependencies
+python -m venv backend\.venv
+backend\.venv\Scripts\Activate.ps1
+pip install -r backend\requirements.txt
+
+# 3. Configure environment
+Copy-Item .env.example .env
+# Edit .env to set GEMINI_API_KEY (or set AI_PROVIDER=ollama / offline_template)
+
+# 4. Install frontend dependencies
+cd frontend
+npm install
+cd ..
+
+# 5. Start FastAPI backend (Terminal 1)
+backend\.venv\Scripts\uvicorn.exe backend.main:app --host 127.0.0.1 --port 8000 --reload
+
+# 6. Start Vite dev server (Terminal 2)
+cd frontend
+npm run dev
+```
+
+### macOS / Linux
+
+```bash
+python3 -m venv backend/.venv
+source backend/.venv/bin/activate
+pip install -r backend/requirements.txt
+
+cp .env.example .env
+
+cd frontend && npm install && cd ..
+
+uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+# In a second terminal:
+cd frontend && npm run dev
+```
+
+Verify health:
+
+```bash
+curl http://127.0.0.1:8000/api/health
+```
+
+Open the studio at `http://127.0.0.1:5173`.
+
+---
+
+## AI & Offline Pipelines
+
+### 1. Gemini Cloud Pipeline (`AI_PROVIDER=gemini`)
+1. Video is validated via `ffprobe`, hashed with SHA-256, and checked against `data/cache/clips/<sha256>.json`.
+2. On a cache miss, `GeminiProvider` uploads the video via `client.files.upload`, polls until `FileState.ACTIVE`, requests structured JSON matching `ClipAnalysisDraft` (`response_mime_type="application/json"`, `response_schema=ClipAnalysisDraft`), validates with Pydantic v2, saves to cache, and deletes the remote Gemini file.
+3. Audio beat detection still runs 100% locally via `audio_offline.py` so timestamps remain exact and no cloud quota is spent on beat math.
+
+### 2. Local Ollama Pipeline (`AI_PROVIDER=ollama`)
+Pull the configured vision and text models manually before using Ollama mode (the application never auto-downloads models at startup):
+
+```bash
+ollama serve
+ollama pull qwen2.5vl:3b
+ollama pull qwen2.5:3b
+```
+
+On clip analysis, FFmpeg extracts 3 keyframes (`10%`, `50%`, `90%`) and sends them to `POST /api/chat` with `ClipAnalysisDraft.model_json_schema()` in the `format` parameter.
+
+### 3. Offline Template Mode (`AI_PROVIDER=offline_template`)
+- **Ollama vs. Offline Template**: Ollama runs local LLM inference on your GPU/CPU; **Offline Template Mode runs zero LLMs and zero network requests**.
+- Reuses any previously cached `ClipManifest`s and `AudioBeatMap`s, supports manual scene tagging (`PATCH /api/clips/{clip_hash}/tags`) for newly uploaded footage (never fabricating AI analysis), and builds beat-aligned EDLs from 5 built-in hospitality recipes or saved EDL templates (remapping old clip hashes to available clips).
+
+---
+
+## API Examples
+
+```bash
+# Upload video clips
+curl -X POST http://127.0.0.1:8000/api/upload/clips \
+  -F "files=@pool.mp4" \
+  -F "files=@sunset.mp4"
+
+# Upload audio track
+curl -X POST http://127.0.0.1:8000/api/upload/audio \
+  -F "file=@track.mp3"
+
+# Generate an EDL
+curl -X POST http://127.0.0.1:8000/api/generate-edl \
+  -H "Content-Type: application/json" \
+  -d '{"clip_hashes":["<sha256_1>","<sha256_2>"],"audio_hash":"<audio_sha256>","vibe":"POV: Hidden Luxury Escape","target_duration":15}'
+
+# Inspect persistent library
+curl http://127.0.0.1:8000/api/library
+
+# Start background FFmpeg render
+curl -X POST http://127.0.0.1:8000/api/render \
+  -H "Content-Type: application/json" \
+  -d @edl.json
+
+# Poll job status
+curl http://127.0.0.1:8000/api/jobs/<job_id>
+```
+
+---
+
+## Testing
+
+```powershell
+# Backend tests (unit, cache, offline, renderer, API integration)
+backend\.venv\Scripts\python.exe -m pytest -v
+
+# Frontend unit & component tests + production build
+cd frontend
+npm test
+npm run build
+```
+
+---
+
+## Devpost Technical Summary
+
+**Resort Reels Factory** solves the core bottleneck of hospitality short-form video creation: turning raw B-roll and music into beat-synced vertical reels without locking creators into a single cloud AI vendor or an uneditable black-box video export.
+
+1. **Multimodal AI & Provider Independence**: A strict `AIProvider` interface decouples visual understanding and creative direction from the rest of the stack. Users can switch at runtime between **Gemini** (native video upload + structured Pydantic output), **Ollama** (local FFmpeg keyframe extraction + vision/text models), and **Offline Template Mode** (deterministic recipes, zero network/LLM calls)—all producing identical validated `ClipManifest` and `EditDecisionList` contracts.
+2. **Content-Addressed Caching**: Streaming SHA-256 hashing identifies media by byte content rather than filename, avoiding redundant cloud inference while preserving per-upload display filenames in `library/index.json` via atomic `os.replace` writes.
+3. **Deterministic Beat Synchronization**: Local `librosa` and `soundfile` signal processing separates raw beats from musically spaced cut boundaries and high-energy drop detection, constraining AI planners to real timestamps.
+4. **Editable EDLs & Verified FFmpeg Rendering**: Creators refine trims, transitions (`cut`, `0.25s xfade`, `zoom_in`), safe-zone overlays, and captions before an asynchronous FFmpeg pipeline renders and `ffprobe`-validates `1080×1920` H.264/AAC MP4 exports.

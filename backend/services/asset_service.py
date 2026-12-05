@@ -1,0 +1,344 @@
+"""Asset ingestion, SHA-256 deduplication, cache lookup, and manual tagging service."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import tempfile
+from pathlib import Path
+
+from fastapi import UploadFile
+
+from backend.cache_store import CacheStore, validate_sha256
+from backend.config import Settings, get_settings
+from backend.media_utils import (
+    ALLOWED_AUDIO_EXTENSIONS,
+    ALLOWED_VIDEO_EXTENSIONS,
+    MediaValidationError,
+    extract_thumbnail,
+    probe_audio,
+    probe_video,
+    safe_extension,
+    sanitize_filename,
+)
+from backend.providers import get_provider
+from backend.schemas import (
+    AudioBeatMap,
+    AudioUploadResponse,
+    ClipManifest,
+    ClipUploadItem,
+    ManualTagRequest,
+    ProviderId,
+    utc_now,
+)
+
+
+class AssetService:
+    """Handles streaming upload, FFprobe validation, SHA-256 caching, and provider analysis."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        cache_store: CacheStore | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.cache_store = cache_store or CacheStore(self.settings)
+
+    async def _stream_upload_to_temp(
+        self,
+        upload: UploadFile,
+        dest_dir: Path,
+    ) -> tuple[Path, str, int]:
+        """Stream an UploadFile to disk while computing SHA-256 and enforcing upload limits."""
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        hasher = hashlib.sha256()
+        total_bytes = 0
+        max_bytes = self.settings.max_upload_bytes
+
+        tmp_file = tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=dest_dir,
+            prefix=".upload_",
+            suffix=".tmp",
+            delete=False,
+        )
+        tmp_path = Path(tmp_file.name)
+        try:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise MediaValidationError(
+                        f"File exceeds maximum allowed size of {self.settings.max_upload_size_mb} MB"
+                    )
+                hasher.update(chunk)
+                tmp_file.write(chunk)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+            tmp_file.close()
+        except Exception:
+            tmp_file.close()
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
+
+        if total_bytes == 0:
+            tmp_path.unlink(missing_ok=True)
+            raise MediaValidationError("Uploaded file is empty")
+
+        return tmp_path, hasher.hexdigest(), total_bytes
+
+    async def process_clip_upload(
+        self,
+        upload: UploadFile,
+        *,
+        provider_override: ProviderId | None = None,
+        force_reanalyze: bool = False,
+    ) -> ClipUploadItem:
+        display_name = sanitize_filename(upload.filename, fallback="clip.mp4")
+        tmp_path, clip_hash, _ = await self._stream_upload_to_temp(
+            upload,
+            self.settings.uploads_clips_dir,
+        )
+
+        # Validate media with FFprobe before keeping it
+        try:
+            probe = await asyncio.to_thread(probe_video, tmp_path, self.settings)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+        ext = safe_extension(display_name, ALLOWED_VIDEO_EXTENSIONS, ".mp4")
+        stored_path = self.settings.uploads_clips_dir / f"{clip_hash}{ext}"
+        existing_file = self.cache_store.resolve_clip_file(clip_hash)
+        if existing_file is not None:
+            stored_path = existing_file
+            tmp_path.unlink(missing_ok=True)
+        else:
+            os.replace(tmp_path, stored_path)
+
+        rel_stored = str(stored_path.relative_to(self.settings.data_path))
+
+        # Ensure thumbnail exists
+        thumb_path = self.settings.thumbnails_dir / f"{clip_hash}.jpg"
+        if not thumb_path.exists():
+            await asyncio.to_thread(
+                extract_thumbnail,
+                stored_path,
+                thumb_path,
+                probe.duration_sec,
+                self.settings,
+            )
+        rel_thumb = str(thumb_path.relative_to(self.settings.data_path))
+
+        # Record latest filename in library index regardless of cache hit/miss
+        self.cache_store.upsert_clip_entry(
+            clip_hash=clip_hash,
+            latest_filename=display_name,
+            stored_path=rel_stored,
+            thumbnail_path=rel_thumb,
+        )
+
+        active_provider_id = provider_override or self.settings.ai_provider
+        cached = None if force_reanalyze else self.cache_store.get_cached_clip(
+            clip_hash,
+            current_filename=display_name,
+        )
+
+        # If cached manifest is genuinely analyzed (or manually tagged), serve cache hit without calling AI!
+        # Also serve cache hit in offline_template mode when already registered as unanalyzed.
+        if cached is not None and (
+            cached.analyzed or cached.manually_tagged or active_provider_id == "offline_template"
+        ):
+            self.cache_store.record_usage(cache_hits=1)
+            warnings: list[str] = []
+            if not cached.analyzed and not cached.manually_tagged:
+                warnings.append(
+                    "Clip is unanalyzed (Offline Template Mode). Switch to Gemini/Ollama to analyze or add manual tags."
+                )
+            return ClipUploadItem(
+                manifest=cached,
+                cache_hit=True,
+                asset_url=f"/api/media/clips/{clip_hash}",
+                thumbnail_url=f"/api/media/thumbnails/{clip_hash}",
+                warnings=warnings,
+            )
+
+        self.cache_store.record_usage(cache_misses=1)
+        provider = get_provider(active_provider_id, settings=self.settings, cache_store=self.cache_store)
+        manifest = await provider.analyze_clip(
+            video_path=stored_path,
+            clip_hash=clip_hash,
+            filename=display_name,
+            duration_sec=probe.duration_sec,
+            width=probe.width,
+            height=probe.height,
+            fps=probe.fps,
+        )
+        self.cache_store.save_clip_manifest(manifest, archive_old=True)
+
+        warnings = []
+        if not manifest.analyzed:
+            warnings.append(
+                "Clip marked as unanalyzed in Offline Template Mode. Switch to Gemini/Ollama for AI analysis or add manual tags."
+            )
+
+        return ClipUploadItem(
+            manifest=manifest,
+            cache_hit=False,
+            asset_url=f"/api/media/clips/{clip_hash}",
+            thumbnail_url=f"/api/media/thumbnails/{clip_hash}",
+            warnings=warnings,
+        )
+
+    async def reanalyze_clip(
+        self,
+        clip_hash: str,
+        *,
+        provider_override: ProviderId | None = None,
+    ) -> ClipUploadItem:
+        validate_sha256(clip_hash)
+        stored_path = self.cache_store.resolve_clip_file(clip_hash)
+        if stored_path is None:
+            raise FileNotFoundError(f"Clip {clip_hash} not found in local storage")
+
+        index = self.cache_store.get_library_index()
+        entry = index.clips.get(clip_hash)
+        display_name = entry.latest_filename if entry else stored_path.name
+        probe = await asyncio.to_thread(probe_video, stored_path, self.settings)
+
+        active_provider_id = provider_override or self.settings.ai_provider
+        self.cache_store.record_usage(cache_misses=1)
+        provider = get_provider(active_provider_id, settings=self.settings, cache_store=self.cache_store)
+        manifest = await provider.analyze_clip(
+            video_path=stored_path,
+            clip_hash=clip_hash,
+            filename=display_name,
+            duration_sec=probe.duration_sec,
+            width=probe.width,
+            height=probe.height,
+            fps=probe.fps,
+        )
+        self.cache_store.save_clip_manifest(manifest, archive_old=True)
+        return ClipUploadItem(
+            manifest=manifest,
+            cache_hit=False,
+            asset_url=f"/api/media/clips/{clip_hash}",
+            thumbnail_url=f"/api/media/thumbnails/{clip_hash}",
+            warnings=[],
+        )
+
+    def apply_manual_tags(self, clip_hash: str, req: ManualTagRequest) -> ClipManifest:
+        validate_sha256(clip_hash)
+        existing = self.cache_store.get_cached_clip(clip_hash)
+        if existing is None:
+            stored = self.cache_store.resolve_clip_file(clip_hash)
+            if stored is None:
+                raise FileNotFoundError(f"Clip {clip_hash} not found")
+            probe = probe_video(stored, self.settings)
+            index = self.cache_store.get_library_index()
+            entry = index.clips.get(clip_hash)
+            duration_sec = probe.duration_sec
+            filename = entry.latest_filename if entry else stored.name
+            width, height, fps = probe.width, probe.height, probe.fps
+        else:
+            duration_sec = existing.duration_sec
+            filename = existing.filename
+            width, height, fps = existing.width, existing.height, existing.fps
+
+        end = req.best_segment_end if req.best_segment_end is not None else min(duration_sec, max(0.5, req.best_segment_start + 4.0))
+        end = round(min(duration_sec, max(req.best_segment_start + 0.5, end)), 3)
+        start = round(max(0.0, min(req.best_segment_start, max(0.0, end - 0.5))), 3)
+
+        updated = ClipManifest(
+            clip_hash=clip_hash,
+            filename=filename,
+            duration_sec=duration_sec,
+            scene_tag=req.scene_tag.strip(),
+            mood=req.mood.strip(),
+            camera_motion=req.camera_motion.strip(),
+            hook_score=req.hook_score,
+            best_segment_start=start,
+            best_segment_end=end,
+            text_safe_zone=req.text_safe_zone,
+            visual_summary=req.visual_summary.strip(),
+            analyzed=existing.analyzed if existing else False,
+            manually_tagged=True,
+            width=width,
+            height=height,
+            fps=fps,
+            schema_version=self.settings.cache_schema_version,
+            analysis_version=self.settings.analysis_version,
+            provider=existing.provider if existing else "offline_template",
+            model=existing.model if existing else None,
+            created_at=utc_now(),
+        )
+        self.cache_store.save_clip_manifest(updated, archive_old=True)
+        return updated
+
+    async def process_audio_upload(
+        self,
+        upload: UploadFile,
+        *,
+        provider_override: ProviderId | None = None,
+        force_reanalyze: bool = False,
+    ) -> AudioUploadResponse:
+        display_name = sanitize_filename(upload.filename, fallback="audio.mp3")
+        tmp_path, audio_hash, _ = await self._stream_upload_to_temp(
+            upload,
+            self.settings.uploads_audio_dir,
+        )
+
+        try:
+            await asyncio.to_thread(probe_audio, tmp_path, self.settings)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+
+        ext = safe_extension(display_name, ALLOWED_AUDIO_EXTENSIONS, ".mp3")
+        stored_path = self.settings.uploads_audio_dir / f"{audio_hash}{ext}"
+        existing_file = self.cache_store.resolve_audio_file(audio_hash)
+        if existing_file is not None:
+            stored_path = existing_file
+            tmp_path.unlink(missing_ok=True)
+        else:
+            os.replace(tmp_path, stored_path)
+
+        rel_stored = str(stored_path.relative_to(self.settings.data_path))
+        self.cache_store.upsert_audio_entry(
+            audio_hash=audio_hash,
+            latest_filename=display_name,
+            stored_path=rel_stored,
+        )
+
+        cached = None if force_reanalyze else self.cache_store.get_cached_audio(
+            audio_hash,
+            current_filename=display_name,
+        )
+        if cached is not None:
+            self.cache_store.record_usage(cache_hits=1)
+            return AudioUploadResponse(
+                beat_map=cached,
+                cache_hit=True,
+                asset_url=f"/api/media/audio/{audio_hash}",
+                warnings=cached.warnings,
+            )
+
+        self.cache_store.record_usage(cache_misses=1)
+        active_provider_id = provider_override or self.settings.ai_provider
+        provider = get_provider(active_provider_id, settings=self.settings, cache_store=self.cache_store)
+        beat_map = await provider.analyze_audio(
+            audio_path=stored_path,
+            audio_hash=audio_hash,
+            filename=display_name,
+        )
+        self.cache_store.save_audio_beat_map(beat_map, archive_old=True)
+        return AudioUploadResponse(
+            beat_map=beat_map,
+            cache_hit=False,
+            asset_url=f"/api/media/audio/{audio_hash}",
+            warnings=beat_map.warnings,
+        )
