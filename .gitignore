@@ -27,3 +27,7 @@ frontend/.vite/
 *.log
 .DS_Store
 Thumbs.db
+
+# Pilot outputs
+data/pilot/
+docs/pilot/

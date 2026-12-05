@@ -15,6 +15,10 @@ from backend.config import Settings, get_settings
 from backend.media_utils import (
     ALLOWED_AUDIO_EXTENSIONS,
     ALLOWED_VIDEO_EXTENSIONS,
+    ALLOWED_IMAGE_EXTENSIONS,
+    ALLOWED_MEDIA_EXTENSIONS,
+    ImageProbeInfo,
+    probe_image,
     MediaValidationError,
     extract_thumbnail,
     probe_audio,
@@ -104,14 +108,23 @@ class AssetService:
             self.settings.uploads_clips_dir,
         )
 
+        raw_ext = Path(upload.filename or "").suffix.lower()
+        is_image = raw_ext in ALLOWED_IMAGE_EXTENSIONS
+
         # Validate media with FFprobe before keeping it
         try:
-            probe = await asyncio.to_thread(probe_video, tmp_path, self.settings)
+            if is_image:
+                probe = await asyncio.to_thread(probe_image, tmp_path, self.settings)
+                media_type = "image"
+                ext = safe_extension(display_name, ALLOWED_IMAGE_EXTENSIONS, ".jpg")
+            else:
+                probe = await asyncio.to_thread(probe_video, tmp_path, self.settings)
+                media_type = "video"
+                ext = safe_extension(display_name, ALLOWED_VIDEO_EXTENSIONS, ".mp4")
         except Exception:
             tmp_path.unlink(missing_ok=True)
             raise
 
-        ext = safe_extension(display_name, ALLOWED_VIDEO_EXTENSIONS, ".mp4")
         stored_path = self.settings.uploads_clips_dir / f"{clip_hash}{ext}"
         existing_file = self.cache_store.resolve_clip_file(clip_hash)
         if existing_file is not None:
@@ -131,6 +144,7 @@ class AssetService:
                 thumb_path,
                 probe.duration_sec,
                 self.settings,
+                is_image,
             )
         rel_thumb = str(thumb_path.relative_to(self.settings.data_path))
 
@@ -177,6 +191,7 @@ class AssetService:
             width=probe.width,
             height=probe.height,
             fps=probe.fps,
+            media_type=media_type,
         )
         self.cache_store.save_clip_manifest(manifest, archive_old=True)
 
@@ -208,7 +223,13 @@ class AssetService:
         index = self.cache_store.get_library_index()
         entry = index.clips.get(clip_hash)
         display_name = entry.latest_filename if entry else stored_path.name
-        probe = await asyncio.to_thread(probe_video, stored_path, self.settings)
+        is_image = stored_path.suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
+        if is_image:
+            probe = await asyncio.to_thread(probe_image, stored_path, self.settings)
+            media_type = "image"
+        else:
+            probe = await asyncio.to_thread(probe_video, stored_path, self.settings)
+            media_type = "video"
 
         active_provider_id = provider_override or self.settings.ai_provider
         self.cache_store.record_usage(cache_misses=1)
@@ -221,6 +242,7 @@ class AssetService:
             width=probe.width,
             height=probe.height,
             fps=probe.fps,
+            media_type=media_type,
         )
         self.cache_store.save_clip_manifest(manifest, archive_old=True)
         return ClipUploadItem(
@@ -238,16 +260,19 @@ class AssetService:
             stored = self.cache_store.resolve_clip_file(clip_hash)
             if stored is None:
                 raise FileNotFoundError(f"Clip {clip_hash} not found")
-            probe = probe_video(stored, self.settings)
+            is_image = stored.suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
+            probe = probe_image(stored, self.settings) if is_image else probe_video(stored, self.settings)
             index = self.cache_store.get_library_index()
             entry = index.clips.get(clip_hash)
             duration_sec = probe.duration_sec
             filename = entry.latest_filename if entry else stored.name
             width, height, fps = probe.width, probe.height, probe.fps
+            media_type = "image" if is_image else "video"
         else:
             duration_sec = existing.duration_sec
             filename = existing.filename
             width, height, fps = existing.width, existing.height, existing.fps
+            media_type = existing.media_type
 
         end = req.best_segment_end if req.best_segment_end is not None else min(duration_sec, max(0.5, req.best_segment_start + 4.0))
         end = round(min(duration_sec, max(req.best_segment_start + 0.5, end)), 3)
@@ -257,6 +282,7 @@ class AssetService:
             clip_hash=clip_hash,
             filename=filename,
             duration_sec=duration_sec,
+            media_type=media_type,
             scene_tag=req.scene_tag.strip(),
             mood=req.mood.strip(),
             camera_motion=req.camera_motion.strip(),

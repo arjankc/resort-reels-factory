@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from backend.schemas import AudioBeatMap, ClipManifest, EditDecisionList, ProviderId
+from backend.schemas import AudioBeatMap, ClipManifest, EditDecisionList, MediaType, ProviderId
 
 
 class ProviderError(RuntimeError):
@@ -50,8 +50,9 @@ class AIProvider(ABC):
         width: int | None = None,
         height: int | None = None,
         fps: float | None = None,
+        media_type: MediaType = "video",
     ) -> ClipManifest:
-        """Analyze a video clip and return a validated ClipManifest."""
+        """Analyze a visual clip (video or still image) and return a validated ClipManifest."""
 
     @abstractmethod
     async def analyze_audio(

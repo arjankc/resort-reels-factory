@@ -157,16 +157,27 @@ export function PreviewPanel({
               />
             ) : currentSeg && currentClip ? (
               <>
-                <video
-                  ref={videoRef}
-                  key={currentClip.asset_url}
-                  src={currentClip.asset_url}
-                  muted
-                  playsInline
-                  className={`h-full w-full object-cover transition-transform duration-700 ${
-                    currentSeg.transition === 'zoom_in' && isPlayingPreview ? 'scale-105' : 'scale-100'
-                  }`}
-                />
+                {currentClip.manifest.media_type === 'image' ? (
+                  <img
+                    key={currentClip.asset_url}
+                    src={currentClip.asset_url}
+                    alt={currentClip.manifest.filename}
+                    className={`h-full w-full object-cover transition-transform duration-1000 ${
+                      isPlayingPreview ? 'scale-110' : 'scale-100'
+                    }`}
+                  />
+                ) : (
+                  <video
+                    ref={videoRef}
+                    key={currentClip.asset_url}
+                    src={currentClip.asset_url}
+                    muted
+                    playsInline
+                    className={`h-full w-full object-cover transition-transform duration-700 ${
+                      currentSeg.transition === 'zoom_in' && isPlayingPreview ? 'scale-105' : 'scale-100'
+                    }`}
+                  />
+                )}
                 {audioUrl && <audio ref={audioRef} src={audioUrl} className="hidden" />}
 
                 {/* Live Overlay Text Preview */}

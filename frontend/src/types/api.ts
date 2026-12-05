@@ -13,6 +13,7 @@ export type ClipAnalysisStatus =
   | 'MANUALLY TAGGED';
 
 export interface ClipManifest {
+  media_type?: "video" | "image";
   clip_hash: string;
   filename: string;
   duration_sec: number;

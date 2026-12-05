@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ProviderId = Literal["gemini", "ollama", "offline_template"]
+MediaType = Literal["video", "image"]
 TextSafeZone = Literal["top", "center", "bottom"]
 TransitionType = Literal["cut", "fade", "zoom_in"]
 JobStatus = Literal["queued", "preparing", "rendering", "validating", "completed", "failed"]
@@ -167,6 +168,7 @@ class ClipManifest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    media_type: MediaType = "video"
     clip_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
     filename: str = Field(min_length=1, max_length=255)
     duration_sec: float = Field(gt=0.0)

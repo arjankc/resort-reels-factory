@@ -343,10 +343,15 @@ export function StoryboardEditor({
                         <span className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-800 text-xs font-semibold text-zinc-200">
                           {idx + 1}
                         </span>
-                        <div className="h-14 w-10 overflow-hidden rounded border border-zinc-800 bg-zinc-900">
+                        <div className="h-14 w-10 overflow-hidden rounded border border-zinc-800 bg-zinc-900 relative">
                           {thumb ? (
                             <img src={thumb} alt={clip?.filename ?? seg.clip_hash} className="h-full w-full object-cover" />
                           ) : null}
+                          {clip?.media_type === "image" && (
+                            <span className="absolute top-0.5 right-0.5 rounded bg-sky-500/80 px-[3px] text-[8px] font-bold text-white shadow-sm tracking-wide">
+                              PHOTO
+                            </span>
+                          )}
                         </div>
                       </div>
 

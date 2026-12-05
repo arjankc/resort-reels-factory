@@ -15,10 +15,18 @@ from starlette.datastructures import UploadFile
 from backend.audio_offline import analyze_audio_offline
 from backend.cache_store import CacheStore
 from backend.config import Settings
-from backend.media_utils import MediaValidationError, extract_keyframes, extract_thumbnail, probe_audio, probe_video
+from backend.media_utils import (
+    MediaValidationError,
+    extract_keyframes,
+    extract_thumbnail,
+    probe_audio,
+    probe_image,
+    probe_video,
+)
 from backend.providers import get_provider
 from backend.providers.base import ProviderError
 from backend.schemas import AudioBeatMap, ClipManifest, EditDecisionList, ManualTagRequest
+from backend.services.asset_service import AssetService
 
 
 def _make_synthetic_video(path: Path, *, duration: float = 5.0, width: int = 1280, height: int = 720, color: str = "teal") -> Path:
@@ -39,6 +47,23 @@ def _make_synthetic_video(path: Path, *, duration: float = 5.0, width: int = 128
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
     assert proc.returncode == 0, f"FFmpeg fixture failed: {proc.stderr}"
+    return path
+
+
+def _make_synthetic_image(path: Path, *, width: int = 1280, height: int = 720, color: str = "coral") -> Path:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c={color}:s={width}x{height}:d=1",
+        "-vframes",
+        "1",
+        str(path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
+    assert proc.returncode == 0, f"FFmpeg image fixture failed: {proc.stderr}"
     return path
 
 
@@ -164,6 +189,39 @@ async def test_critical_cache_dedup_and_filename_update(tmp_path: Path, isolated
     assert stats.cache_hits >= 1
     assert stats.gemini_model_requests == 0
     assert stats.ollama_requests == 0
+
+
+@pytest.mark.asyncio
+async def test_image_upload_caching_and_manifest(
+    tmp_path: Path,
+    isolated_settings: Settings,
+) -> None:
+    store = CacheStore(isolated_settings)
+    service = AssetService(settings=isolated_settings, cache_store=store)
+
+    img_file = _make_synthetic_image(tmp_path / "resort_sunset.jpg", width=1920, height=1080, color="orange")
+    raw_bytes = img_file.read_bytes()
+
+    # Upload image in Offline Template Mode
+    up1 = UploadFile(file=io.BytesIO(raw_bytes), filename="resort_sunset.jpg")
+    res1 = await service.process_clip_upload(up1)
+
+    assert res1.cache_hit is False
+    assert res1.manifest.media_type == "image"
+    assert res1.manifest.duration_sec == 10.0
+    assert res1.manifest.width == 1920
+    assert res1.manifest.height == 1080
+    assert res1.manifest.filename == "resort_sunset.jpg"
+
+    # Re-upload same image under another name -> cache hit
+    up2 = UploadFile(file=io.BytesIO(raw_bytes), filename="sunset_hero.jpg")
+    res2 = await service.process_clip_upload(up2)
+
+    assert res2.cache_hit is True
+    assert res2.manifest.clip_hash == res1.manifest.clip_hash
+    assert res2.manifest.media_type == "image"
+    assert res2.manifest.filename == "sunset_hero.jpg"
+    assert res2.manifest.duration_sec == 10.0
 
 
 @pytest.mark.asyncio

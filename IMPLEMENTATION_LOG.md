@@ -31,3 +31,12 @@
 ## Scope Update: Gemini-First Development & Phase 9 Validation
 - **Provider Strategy**: Scoped active runtime providers to `gemini` (primary) and `offline_template` (zero-LLM fallback). Kept `OllamaProvider` dormant in `backend/providers/ollama_provider.py` without deleting it, removed Ollama from the frontend provider selector and active `/api/health` probing, and rejected switching to `ollama` via `PATCH /api/settings/provider` with HTTP 400.
 - **Gemini Usage & Budget Management**: Added `backend/services/usage_service.py` (`data/library/gemini_usage.jsonl`), `GET /api/usage`, `UsageBudgetModal.tsx`, and pre-flight budget enforcement in `GeminiProvider` with `Asia/Kathmandu` daily reset, historical retention, configurable pricing rates (`GEMINI_INPUT_COST_PER_1M_USD` / `GEMINI_OUTPUT_COST_PER_1M_USD`), explicit estimation limitation reporting when unconfigured, and `$4.00` warning / `$5.00` stop thresholds.
+
+## Phase 9A: Architecture Verification and Targeted Hardening
+- **Date**: 2026-12-05
+- **Render-Job Persistence**: Investigated ackend/jobs.py and confirmed jobs were persisted to disk, but interrupted jobs during restarts were ignored. Implemented _recover_stale_jobs() in JobManager to transition interrupted jobs to a failed state.
+- **Concurrent Library Updates**: Investigated ackend/cache_store.py. Verified that the existing 	hreading.RLock() protects atomic read-modify-write operations for the library index. Introduced 	est_concurrency.py to validate thread-safety under heavy concurrent uploads. SQLite migration was deliberately deferred.
+- **Vite API Configuration**: Audited frontend. The ite.config.ts correctly establishes a proxy, and client.ts uses relative URLs, natively solving CORS issues. No changes were necessary.
+- **FFmpeg Distribution**: Audited dependency usage. Decided against Docker or auto-downloading FFmpeg binaries, favoring the existing configuration and graceful degradation behavior.
+- **Gemini Usage Controls**: Confirmed comprehensive request recording, configurable pricing, and robust boundary tracking within Asia/Kathmandu constraints.
+- **Verification**: Executed backend pytest, frontend itest, and production build ite build. All regression tests pass successfully.

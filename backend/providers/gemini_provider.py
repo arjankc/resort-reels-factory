@@ -22,6 +22,7 @@ from backend.schemas import (
     ClipManifest,
     EDLDraft,
     EditDecisionList,
+    MediaType,
     utc_now,
 )
 from backend.services.edl_service import get_vibe_config, reconcile_edl_draft
@@ -109,51 +110,84 @@ class GeminiProvider(AIProvider):
         width: int | None = None,
         height: int | None = None,
         fps: float | None = None,
+        media_type: MediaType = "video",
     ) -> ClipManifest:
         self._enforce_budget()
         client = self._require_client()
         uploaded: types.File | None = None
         response = None
         try:
-            uploaded = await asyncio.to_thread(client.files.upload, file=str(video_path))
-            self.cache_store.record_usage(gemini_file_uploads=1)
+            if media_type == "image":
+                import mimetypes
+                mime_type = mimetypes.guess_type(str(video_path))[0] or "image/jpeg"
+                with open(video_path, "rb") as f:
+                    image_bytes = f.read()
+                
+                content_parts = [
+                    types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                    (
+                        "Analyze this hospitality/resort image for short-form 9:16 video editing (Ken Burns effect).\n"
+                        f"Virtual clip duration is {duration_sec:.2f} seconds.\n"
+                        "Rules:\n"
+                        "1. Describe ONLY what is visibly present.\n"
+                        "2. Pick the closest scene_tag.\n"
+                        "3. Rate hook_score from 1 to 10.\n"
+                        f"4. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
+                        "with best_segment_end > best_segment_start.\n"
+                        "5. Pick text_safe_zone ('top', 'center', or 'bottom').\n"
+                    )
+                ]
+                
+                response = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model=self.settings.gemini_model,
+                    contents=content_parts,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_json_schema=_gemini_friendly_schema(ClipAnalysisDraft),
+                        temperature=0.2,
+                    ),
+                )
+                self.cache_store.record_usage(gemini_model_requests=1)
+            else:
+                uploaded = await asyncio.to_thread(client.files.upload, file=str(video_path))
+                self.cache_store.record_usage(gemini_file_uploads=1)
 
-            deadline = time.monotonic() + 120.0
-            while _state_name(uploaded) in {"PROCESSING", "STATE_UNSPECIFIED"}:
-                if time.monotonic() > deadline:
-                    raise ProviderError("gemini", "Timed out waiting for Gemini video processing", status_code=504)
-                await asyncio.sleep(1.5)
-                uploaded = await asyncio.to_thread(client.files.get, name=uploaded.name)
+                deadline = time.monotonic() + 120.0
+                while _state_name(uploaded) in {"PROCESSING", "STATE_UNSPECIFIED"}:
+                    if time.monotonic() > deadline:
+                        raise ProviderError("gemini", "Timed out waiting for Gemini video processing", status_code=504)
+                    await asyncio.sleep(1.5)
+                    uploaded = await asyncio.to_thread(client.files.get, name=uploaded.name)
 
-            if _state_name(uploaded) == "FAILED":
-                raise ProviderError("gemini", "Gemini rejected or failed to process the uploaded video", status_code=502)
+                if _state_name(uploaded) == "FAILED":
+                    raise ProviderError("gemini", "Gemini rejected or failed to process the uploaded video", status_code=502)
 
-            prompt = (
-                "Analyze this raw hospitality/resort B-roll video clip for short-form 9:16 video editing.\n"
-                f"Clip duration is exactly {duration_sec:.2f} seconds.\n"
-                "Rules:\n"
-                "1. Describe ONLY what is visibly present. Never invent amenities, menu items, or locations "
-                "(e.g., do not call a pool an 'infinity pool' unless clearly visible).\n"
-                "2. Pick the closest scene_tag from the allowed enum.\n"
-                "3. Rate hook_score from 1 (weak/static) to 10 (visually striking opening hook).\n"
-                f"4. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
-                "with best_segment_end > best_segment_start.\n"
-                "5. Pick text_safe_zone ('top', 'center', or 'bottom') where overlay text stays legible "
-                "over clean negative space.\n"
-            )
+                prompt = (
+                    "Analyze this raw hospitality/resort B-roll video clip for short-form 9:16 video editing.\n"
+                    f"Clip duration is exactly {duration_sec:.2f} seconds.\n"
+                    "Rules:\n"
+                    "1. Describe ONLY what is visibly present. Never invent amenities, menu items, or locations "
+                    "(e.g., do not call a pool an 'infinity pool' unless clearly visible).\n"
+                    "2. Pick the closest scene_tag from the allowed enum.\n"
+                    "3. Rate hook_score from 1 (weak/static) to 10 (visually striking opening hook).\n"
+                    f"4. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
+                    "with best_segment_end > best_segment_start.\n"
+                    "5. Pick text_safe_zone ('top', 'center', or 'bottom') where overlay text stays legible "
+                    "over clean negative space.\n"
+                )
 
-            response = await asyncio.to_thread(
-                client.models.generate_content,
-                model=self.settings.gemini_model,
-                contents=[uploaded, prompt],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_json_schema=_gemini_friendly_schema(ClipAnalysisDraft),
-                    temperature=0.2,
-                ),
-            )
-            self.cache_store.record_usage(gemini_model_requests=1)
-
+                response = await asyncio.to_thread(
+                    client.models.generate_content,
+                    model=self.settings.gemini_model,
+                    contents=[uploaded, prompt],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_json_schema=_gemini_friendly_schema(ClipAnalysisDraft),
+                        temperature=0.2,
+                    ),
+                )
+                self.cache_store.record_usage(gemini_model_requests=1)
             raw_text = response.text or ""
             if not raw_text and getattr(response, "parsed", None) is not None:
                 draft = ClipAnalysisDraft.model_validate(response.parsed)
@@ -233,6 +267,7 @@ class GeminiProvider(AIProvider):
             clip_hash=clip_hash,
             filename=filename,
             duration_sec=duration_sec,
+            media_type=media_type,
             scene_tag=draft.scene_tag,
             mood=draft.mood.strip(),
             camera_motion=draft.camera_motion,
@@ -329,8 +364,6 @@ class GeminiProvider(AIProvider):
                     temperature=0.35,
                 ),
             )
-            self.cache_store.record_usage(gemini_model_requests=1)
-
             raw_text = response.text or ""
             if not raw_text and getattr(response, "parsed", None) is not None:
                 draft = EDLDraft.model_validate(response.parsed)

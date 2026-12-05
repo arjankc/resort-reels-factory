@@ -23,6 +23,7 @@ from backend.schemas import (
     ClipManifest,
     EDLDraft,
     EditDecisionList,
+    MediaType,
     utc_now,
 )
 from backend.services.edl_service import get_vibe_config, reconcile_edl_draft
@@ -137,6 +138,7 @@ class OllamaProvider(AIProvider):
         width: int | None = None,
         height: int | None = None,
         fps: float | None = None,
+        media_type: MediaType = "video",
     ) -> ClipManifest:
         await self._require_model(self.settings.ollama_vision_model)
         base_url = self.settings.ollama_base_url.rstrip("/")
@@ -148,6 +150,7 @@ class OllamaProvider(AIProvider):
                 Path(tmp_dir),
                 duration_sec,
                 self.settings,
+                media_type == "image",
             )
             images_b64 = [base64.b64encode(frame.read_bytes()).decode("ascii") for frame in frames]
 
@@ -215,6 +218,7 @@ class OllamaProvider(AIProvider):
             clip_hash=clip_hash,
             filename=filename,
             duration_sec=duration_sec,
+            media_type=media_type,
             scene_tag=draft.scene_tag,
             mood=draft.mood.strip(),
             camera_motion=draft.camera_motion,

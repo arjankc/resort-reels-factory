@@ -14,7 +14,7 @@ import pytest
 from backend.cache_store import CacheStore, compute_sha256_file
 from backend.config import Settings
 from backend.jobs import JobManager
-from backend.media_utils import probe_video
+from backend.media_utils import probe_image, probe_video
 from backend.renderer import ReelRenderer, RenderError, check_renderer_capabilities, wrap_overlay_text
 from backend.schemas import ClipManifest, EDLSegment, EditDecisionList, calculate_edl_duration
 
@@ -31,6 +31,23 @@ def _make_video(path: Path, *, width: int, height: int, duration: float, color: 
         "libx264",
         "-pix_fmt",
         "yuv420p",
+        str(path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
+    assert proc.returncode == 0, proc.stderr
+    return path
+
+
+def _make_image(path: Path, *, width: int, height: int, color: str) -> Path:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c={color}:s={width}x{height}:d=1",
+        "-vframes",
+        "1",
         str(path),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
@@ -318,3 +335,116 @@ async def test_render_job_lifecycle_persistence(tmp_path: Path, render_env) -> N
     persisted = restarted_mgr.get_job(job.job_id)
     assert persisted is not None
     assert persisted.status == "completed"
+
+
+def test_renderer_still_image_ken_burns_and_video(render_env) -> None:
+    cfg, store = render_env
+
+    # 1. Create a 1920x1080 horizontal image (PNG)
+    img_src = _make_image(cfg.uploads_clips_dir / "img1.png", width=1920, height=1080, color="darkcyan")
+    img_probe = probe_image(img_src, cfg)
+    assert img_probe.width == 1920
+    assert img_probe.height == 1080
+    assert img_probe.duration_sec == 10.0
+    assert img_probe.has_audio is False
+
+    h_img = compute_sha256_file(img_src)
+    img_final = cfg.uploads_clips_dir / f"{h_img}.png"
+    img_src.rename(img_final)
+    store.upsert_clip_entry(h_img, "scenic.png", str(img_final.relative_to(cfg.data_path)))
+    store.save_clip_manifest(
+        ClipManifest(
+            clip_hash=h_img,
+            filename="scenic.png",
+            duration_sec=10.0,
+            media_type="image",
+            scene_tag="mountain_view",
+            mood="serene",
+            camera_motion="static",
+            hook_score=9,
+            best_segment_start=0.0,
+            best_segment_end=3.5,
+            text_safe_zone="top",
+            visual_summary="Cyan mountain landscape still image.",
+            provider="offline_template",
+        )
+    )
+
+    # 2. Create a 1080x1920 vertical video clip
+    v1_src = _make_video(cfg.uploads_clips_dir / "v1.mp4", width=1080, height=1920, duration=3.5, color="indigo")
+    h_vid = compute_sha256_file(v1_src)
+    v1_final = cfg.uploads_clips_dir / f"{h_vid}.mp4"
+    v1_src.rename(v1_final)
+    store.upsert_clip_entry(h_vid, "villa.mp4", str(v1_final.relative_to(cfg.data_path)))
+    store.save_clip_manifest(
+        ClipManifest(
+            clip_hash=h_vid,
+            filename="villa.mp4",
+            duration_sec=3.5,
+            media_type="video",
+            scene_tag="room_tour",
+            mood="luxurious",
+            camera_motion="pan",
+            hook_score=8,
+            best_segment_start=0.0,
+            best_segment_end=2.5,
+            text_safe_zone="bottom",
+            visual_summary="Indigo villa bedroom.",
+            provider="offline_template",
+        )
+    )
+
+    # 3. Create audio track
+    a_src = _make_wav(cfg.uploads_audio_dir / "audio.wav", duration=6.0)
+    h_audio = compute_sha256_file(a_src)
+    a_final = cfg.uploads_audio_dir / f"{h_audio}.wav"
+    a_src.rename(a_final)
+    store.upsert_audio_entry(h_audio, "audio.wav", str(a_final.relative_to(cfg.data_path)))
+
+    # 4. Construct mixed EDL (Image with Ken Burns zoom + Video with fade)
+    segments = [
+        EDLSegment(
+            segment_id="seg_img_01",
+            clip_hash=h_img,
+            trim_start=0.0,
+            trim_end=2.5,
+            transition="cut",
+            overlay_text="POV: Your mountain retreat",
+            text_position="top",
+        ),
+        EDLSegment(
+            segment_id="seg_vid_02",
+            clip_hash=h_vid,
+            trim_start=0.5,
+            trim_end=2.5,
+            transition="fade",
+            overlay_text="Step inside",
+            text_position="bottom",
+        ),
+    ]
+    expected_dur = calculate_edl_duration(segments)
+
+    edl = EditDecisionList(
+        edl_id="edl_image_test_01",
+        template_name="Image + Video Reel",
+        target_vibe="POV: Hidden Luxury Escape",
+        target_duration_sec=5,
+        total_duration_sec=expected_dur,
+        hook_caption="POV: Your mountain retreat",
+        social_post_caption="A peaceful morning overlooking the peaks.",
+        hashtags=["#retreat", "#luxury"],
+        segments=segments,
+        audio_hash=h_audio,
+        provider="offline_template",
+    )
+
+    renderer = ReelRenderer(settings=cfg, cache_store=store)
+    out_mp4 = renderer.render_edl(edl)
+
+    assert out_mp4.exists() and out_mp4.stat().st_size > 0
+    probe = probe_video(out_mp4, cfg)
+    assert probe.width == 1080
+    assert probe.height == 1920
+    assert probe.codec_name.lower() == "h264"
+    assert probe.has_audio is True
+    assert abs(probe.duration_sec - expected_dur) <= 0.4

@@ -33,6 +33,21 @@ class JobManager:
         self.renderer = ReelRenderer(settings=self.settings, cache_store=self.cache_store)
         self._lock = threading.RLock()
         self._tasks: dict[str, asyncio.Task] = {}
+        self._recover_stale_jobs()
+
+    def _recover_stale_jobs(self) -> None:
+        """Mark interrupted jobs as failed upon startup."""
+        for path in self.settings.jobs_dir.glob("*.json"):
+            try:
+                job = self.get_job(path.stem)
+                if job and job.status in {"queued", "preparing", "rendering", "validating"}:
+                    self._update_job(
+                        job.job_id,
+                        status="failed",
+                        error="Job interrupted by server restart",
+                    )
+            except Exception:
+                pass
 
     def job_path(self, job_id: str) -> Path:
         validate_safe_id(job_id)

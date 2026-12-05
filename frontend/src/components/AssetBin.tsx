@@ -101,7 +101,7 @@ export function AssetBin({
           <input
             ref={inputRef}
             type="file"
-            accept="video/*,.mp4,.mov,.m4v,.webm,.mkv"
+            accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,image/jpeg,image/png,image/webp"
             multiple
             className="hidden"
             aria-label="Upload video clips"
@@ -119,7 +119,7 @@ export function AssetBin({
             <>
               <Upload className="mb-1.5 h-5 w-5 text-zinc-400" />
               <p className="text-xs font-medium text-zinc-200">Drop B-roll clips or click to upload</p>
-              <p className="mt-0.5 text-[11px] text-zinc-500">MP4, MOV, WebM · SHA-256 deduplicated</p>
+              <p className="mt-0.5 text-[11px] text-zinc-500">MP4, MOV, WebM, JPG, PNG · SHA-256 deduplicated</p>
             </>
           )}
         </div>
@@ -168,6 +168,11 @@ export function AssetBin({
                     <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 text-[10px] font-mono text-zinc-200">
                       {manifest.duration_sec.toFixed(1)}s
                     </span>
+                    {manifest.media_type === "image" && (
+                      <span className="absolute top-0.5 right-0.5 rounded bg-sky-500/80 px-1 text-[9px] font-bold text-white shadow-sm tracking-wide">
+                        PHOTO
+                      </span>
+                    )}
                   </div>
 
                   <div className="min-w-0 flex-1">

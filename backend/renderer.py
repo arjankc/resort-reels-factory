@@ -187,19 +187,30 @@ class ReelRenderer:
                 if clip_file is None:
                     raise RenderError(f"Source video file missing for clip {seg.clip_hash}")
                 if manifest is None:
-                    probe = probe_video(clip_file, self.settings)
                     from backend.schemas import ClipManifest
+                    from backend.media_utils import ALLOWED_IMAGE_EXTENSIONS, probe_video, probe_image
+                    
+                    is_image = clip_file.suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
+                    if is_image:
+                        probe = probe_image(clip_file, self.settings)
+                        duration_sec = 10.0
+                        media_type = "image"
+                    else:
+                        probe = probe_video(clip_file, self.settings)
+                        duration_sec = probe.duration_sec
+                        media_type = "video"
 
                     manifest = ClipManifest(
                         clip_hash=seg.clip_hash,
                         filename=clip_file.name,
-                        duration_sec=probe.duration_sec,
+                        duration_sec=duration_sec,
+                        media_type=media_type,
                         scene_tag="other",
                         mood="neutral",
                         camera_motion="unknown",
                         hook_score=5,
                         best_segment_start=0.0,
-                        best_segment_end=min(probe.duration_sec, 4.0),
+                        best_segment_end=min(duration_sec, 4.0),
                         text_safe_zone="center",
                         visual_summary="Clip loaded from disk",
                         provider="offline_template",
@@ -232,19 +243,23 @@ class ReelRenderer:
             work_dir = Path(work_dir_str)
             cmd: list[str] = [self.settings.ffmpeg_binary, "-y"]
 
-            # Input 0..N-1: each segment uses its own trimmed video input (-ss / -t) for clean seeking
+            # Input 0..N-1: each segment uses its own trimmed video input (-ss / -t) or image input
             for seg in edl.segments:
                 seg_dur = round(seg.trim_end - seg.trim_start, 4)
-                cmd.extend(
-                    [
-                        "-ss",
-                        f"{seg.trim_start:.4f}",
-                        "-t",
-                        f"{seg_dur:.4f}",
-                        "-i",
-                        str(clip_paths[seg.clip_hash]),
-                    ]
-                )
+                manifest = clips_by_hash[seg.clip_hash]
+                if manifest.media_type == "image":
+                    cmd.extend(["-i", str(clip_paths[seg.clip_hash])])
+                else:
+                    cmd.extend(
+                        [
+                            "-ss",
+                            f"{seg.trim_start:.4f}",
+                            "-t",
+                            f"{seg_dur:.4f}",
+                            "-i",
+                            str(clip_paths[seg.clip_hash]),
+                        ]
+                    )
 
             # Input N: looped user audio track
             audio_input_idx = len(edl.segments)
@@ -257,28 +272,45 @@ class ReelRenderer:
                 seg_dur = round(seg.trim_end - seg.trim_start, 4)
                 seg_durations.append(seg_dur)
 
-                # Base 9:16 scale-to-cover + center crop + normalize FPS/SAR/timebase
-                filters = [
-                    f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase",
-                    f"crop={out_w}:{out_h}",
-                    "setsar=1",
-                    f"fps={out_fps}",
-                    "format=yuv420p",
-                    "setpts=PTS-STARTPTS",
-                ]
-
-                # Gentle progressive zoom_in while preserving 1080x1920 framing
-                if seg.transition == "zoom_in":
+                manifest = clips_by_hash[seg.clip_hash]
+                if manifest.media_type == "image":
                     total_frames = max(1, int(round(seg_dur * out_fps)))
-                    zoom_w = out_w * 2
-                    zoom_h = out_h * 2
-                    filters.append(f"scale={zoom_w}:{zoom_h}")
-                    filters.append(
-                        f"zoompan=z='min(1.0+0.10*(on/{total_frames}),1.10)':d=1:"
+                    scale_w = out_w * 4
+                    scale_h = out_h * 4
+                    filters = [
+                        f"scale={scale_w}:{scale_h}:force_original_aspect_ratio=increase",
+                        f"crop={scale_w}:{scale_h}",
+                        f"zoompan=z='min(zoom+0.0015,1.15)':d={total_frames}:"
                         f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-                        f"s={out_w}x{out_h}:fps={out_fps}"
-                    )
-                    filters.append("setsar=1,format=yuv420p,setpts=PTS-STARTPTS")
+                        f"s={out_w}x{out_h}:fps={out_fps}",
+                        "setsar=1",
+                        f"fps={out_fps}",
+                        "format=yuv420p",
+                        "setpts=PTS-STARTPTS",
+                    ]
+                else:
+                    # Base 9:16 scale-to-cover + center crop + normalize FPS/SAR/timebase
+                    filters = [
+                        f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase",
+                        f"crop={out_w}:{out_h}",
+                        "setsar=1",
+                        f"fps={out_fps}",
+                        "format=yuv420p",
+                        "setpts=PTS-STARTPTS",
+                    ]
+
+                    # Gentle progressive zoom_in while preserving 1080x1920 framing
+                    if seg.transition == "zoom_in":
+                        total_frames = max(1, int(round(seg_dur * out_fps)))
+                        zoom_w = out_w * 2
+                        zoom_h = out_h * 2
+                        filters.append(f"scale={zoom_w}:{zoom_h}")
+                        filters.append(
+                            f"zoompan=z='min(1.0+0.10*(on/{total_frames}),1.10)':d=1:"
+                            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                            f"s={out_w}x{out_h}:fps={out_fps}"
+                        )
+                        filters.append("setsar=1,format=yuv420p,setpts=PTS-STARTPTS")
 
                 # Text overlay using UTF-8 textfile
                 wrapped = wrap_overlay_text(seg.overlay_text)

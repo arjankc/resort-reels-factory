@@ -12,6 +12,8 @@ from pathlib import Path
 from backend.config import Settings, get_settings
 
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_MEDIA_EXTENSIONS = ALLOWED_VIDEO_EXTENSIONS | ALLOWED_IMAGE_EXTENSIONS
 ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 
 
@@ -28,6 +30,38 @@ class VideoProbeInfo:
     codec_name: str
     has_audio: bool
 
+
+
+@dataclass
+class ImageProbeInfo:
+    width: int
+    height: int
+    codec_name: str
+    duration_sec: float = 10.0
+    fps: float = 30.0
+    has_audio: bool = False
+
+def probe_image(path: Path, settings: Settings | None = None) -> ImageProbeInfo:
+    """Validate an image file with FFprobe and extract dimensions."""
+    cfg = settings or get_settings()
+    if not path.exists() or path.stat().st_size <= 0:
+        raise MediaValidationError("Uploaded image file is empty")
+
+    data = _run_ffprobe(path, cfg)
+    streams = data.get("streams", [])
+
+    video_stream = next(
+        (s for s in streams if s.get("codec_type") == "video" and int(s.get("width") or 0) > 0),
+        None,
+    )
+    if video_stream is None:
+        raise MediaValidationError("File does not contain a valid image stream")
+
+    return ImageProbeInfo(
+        width=int(video_stream["width"]),
+        height=int(video_stream["height"]),
+        codec_name=video_stream.get("codec_name", "unknown"),
+    )
 
 @dataclass
 class AudioProbeInfo:
@@ -180,28 +214,29 @@ def extract_thumbnail(
     output_path: Path,
     duration_sec: float,
     settings: Settings | None = None,
+    is_image: bool = False,
 ) -> Path:
     """Extract a single JPEG thumbnail for UI display using FFmpeg."""
     cfg = settings or get_settings()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    seek_sec = min(max(duration_sec * 0.25, 0.2), max(duration_sec - 0.1, 0.0))
     tmp_out = output_path.with_suffix(".tmp.jpg")
 
     cmd = [
         cfg.ffmpeg_binary,
         "-y",
-        "-ss",
-        f"{seek_sec:.3f}",
-        "-i",
-        str(video_path),
-        "-frames:v",
-        "1",
-        "-vf",
-        "scale=480:-2",
-        "-q:v",
-        "3",
-        str(tmp_out),
     ]
+    
+    if not is_image:
+        seek_sec = min(max(duration_sec * 0.25, 0.2), max(duration_sec - 0.1, 0.0))
+        cmd.extend(["-ss", f"{seek_sec:.3f}"])
+
+    cmd.extend([
+        "-i", str(video_path),
+        "-frames:v", "1",
+        "-vf", "scale=480:-2",
+        "-q:v", "3",
+        str(tmp_out),
+    ])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
     if proc.returncode != 0 or not tmp_out.exists() or tmp_out.stat().st_size == 0:
         if tmp_out.exists():

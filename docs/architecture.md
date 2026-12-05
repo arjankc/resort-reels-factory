@@ -52,3 +52,7 @@ flowchart LR
 ### 5. Automated FFmpeg Renderer & Background Jobs
 - Uses `subprocess` argument arrays (`shell=False`) exclusively.
 - Normalizes clips to `1080x1920` (center-cropped 9:16), `30 fps`, `yuv420p`, H.264 (`libx264`), strips source audio, wraps UTF-8 text in Python into temp `textfile`s for `drawtext`, applies `cut`, `fade` (~0.25s `xfade` with duration overlap compensation), or `zoom_in`, loops/trims user audio with a 1s fade-out, encodes AAC, and validates the output with `ffprobe` before marking jobs `completed`.
+
+### 6. Concurrency and Resilience
+- **Thread Safety**: Process-local locks (	hreading.RLock()) protect read-modify-write cycles to library/index.json. Due to the single-user, single-process design of the backend server (uvicorn with default workers), SQLite migration is deferred.
+- **Job Recovery**: Render jobs are flushed to data/jobs/<job_id>.json. The JobManager recovers interrupted jobs during startup, preventing zombie states if the server abruptly restarts mid-render.

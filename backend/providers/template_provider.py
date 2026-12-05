@@ -16,6 +16,7 @@ from backend.schemas import (
     EDLSegment,
     EditDecisionList,
     FADE_TRANSITION_SEC,
+    MediaType,
     TransitionType,
     calculate_edl_duration,
     utc_now,
@@ -102,6 +103,7 @@ class TemplateProvider(AIProvider):
         width: int | None = None,
         height: int | None = None,
         fps: float | None = None,
+        media_type: MediaType = "video",
     ) -> ClipManifest:
         # Honest offline representation: never fake AI semantic understanding
         best_end = round(min(duration_sec, max(0.5, min(duration_sec, 4.0))), 3)
@@ -109,6 +111,7 @@ class TemplateProvider(AIProvider):
             clip_hash=clip_hash,
             filename=filename,
             duration_sec=duration_sec,
+            media_type=media_type,
             scene_tag="unanalyzed",
             mood="neutral",
             camera_motion="unknown",
