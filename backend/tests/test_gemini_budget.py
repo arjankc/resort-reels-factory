@@ -160,19 +160,20 @@ async def test_budget_warning_and_stop_threshold_blocks_gemini(tmp_path: Path) -
     assert "stop threshold" in str(exc_info.value).lower()
 
 
-def test_api_usage_endpoint_and_dormant_ollama(tmp_path: Path) -> None:
+def test_api_usage_endpoint_and_active_ollama(tmp_path: Path) -> None:
     cfg = Settings(DATA_DIR=str(tmp_path / "data"), AI_PROVIDER="offline_template")
     with TestClient(create_app(cfg)) as client:
         health = client.get("/api/health")
         assert health.status_code == 200
         h = health.json()
-        assert h["active_providers"] == ["gemini", "offline_template"]
-        assert h["providers"]["ollama"]["details"]["deferred"] is True
+        assert h["active_providers"] == ["gemini", "ollama", "offline_template"]
+        assert "deferred" not in (h["providers"]["ollama"].get("details") or {})
+        # Without a running Ollama server, health reports unavailable but switching is allowed
+        assert h["providers"]["ollama"]["available"] is False
 
-        # Switching to deferred ollama should return 400
         sw = client.patch("/api/settings/provider", json={"provider": "ollama"})
-        assert sw.status_code == 400
-        assert "deferred" in sw.json()["detail"].lower()
+        assert sw.status_code == 200
+        assert sw.json()["active_provider"] == "ollama"
 
         usage = client.get("/api/usage")
         assert usage.status_code == 200

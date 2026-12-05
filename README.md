@@ -13,9 +13,9 @@ Resort Reels Factory converts raw B-roll footage (5–15s clips), a user-supplie
 - **Frontend (`frontend/`)**: React 18 + Vite + TypeScript + Tailwind CSS + TanStack Query dark-mode Creator Studio with a three-column layout (Asset Bin & Audio Workspace, Beat-Aligned Storyboard Editor, 9:16 Preview & Export).
 - **Backend (`backend/`)**: FastAPI + Pydantic v2 (`extra="forbid"`) exposing upload, analysis, library reconstruction, template persistence, async render job tracking, and safe media-serving endpoints.
 - **Model-Agnostic Provider Layer (`backend/providers/`)**:
-  - `gemini` (**Primary AI Provider**): Uses the official `google-genai` SDK (`gemini-4-hydrogen` default), Files API upload + `ACTIVE` polling, structured `response_json_schema`, remote file cleanup, and local usage/budget tracking (`GEMINI_DAILY_BUDGET_USD`, `GEMINI_BUDGET_WARNING_USD`, `GEMINI_BUDGET_STOP_USD`).
+  - `gemini` (**Cloud AI**): Uses the official `google-genai` SDK (`gemini-4-hydrogen` default), Files API upload + `ACTIVE` polling, structured `response_json_schema`, remote file cleanup, and local usage/budget tracking (`GEMINI_DAILY_BUDGET_USD`, `GEMINI_BUDGET_WARNING_USD`, `GEMINI_BUDGET_STOP_USD`).
+  - `ollama` (**Local or Colab GPU**): Keyframe vision + text EDL via Ollama HTTP API (`OLLAMA_BASE_URL`). Supports localhost or a Cloudflare tunnel to a Colab T4 running [`notebooks/colab_ollama_tunnel.ipynb`](notebooks/colab_ollama_tunnel.ipynb).
   - `offline_template` (**Deterministic Zero-LLM Fallback**): Zero network calls and zero LLM calls. Operates strictly from cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDLs with smart scene remapping.
-  - `ollama` (**Deferred / Dormant**): Preserved in `backend/providers/ollama_provider.py` behind the `AIProvider` interface for a future development phase; not exposed in the active UI provider selector.
 - **Content-Addressed Cache (`backend/cache_store.py`)**: Streams uploaded media in chunks to compute SHA-256 digests (`data/cache/clips/<sha256>.json`, `data/cache/audio/<sha256>.json`, `data/cache/templates/<edl_id>.json`). Atomic writes (`NamedTemporaryFile` + `fsync` + `os.replace`) and schema/analysis version archiving prevent partial writes or stale cache collisions.
 - **Deterministic Local Audio Analysis (`backend/audio_offline.py`)**: Shared across all providers using `librosa` and `soundfile` to extract BPM, onset strength, `beat_timestamps`, musically spaced `cut_timestamps`, energy profile, and `drop_timestamp`.
 - **Automated FFmpeg Renderer (`backend/renderer.py`)**: Subprocess-only (`shell=False`) FFmpeg pipeline normalizing arbitrary source aspect ratios to `1080×1920` 30fps `yuv420p` H.264 + AAC, applying Python-wrapped UTF-8 `drawtext` overlays, `cut` / `0.25s fade (xfade)` / `zoom_in` transitions, looped audio with 1s fade-out, and post-render `ffprobe` verification.
@@ -49,7 +49,7 @@ flowchart LR
 - **Node.js 20+** and **npm**
 - **FFmpeg** and **FFprobe** on `PATH` (with `libx264`, `aac`, and `drawtext` / `libfreetype`)
 - **Optional (Cloud AI)**: `GEMINI_API_KEY`
-- **Optional (Local AI)**: [Ollama](https://ollama.com/) running locally
+- **Optional (Ollama AI)**: [Ollama](https://ollama.com/) on this machine **or** a free Google Colab T4 via [`notebooks/colab_ollama_tunnel.ipynb`](notebooks/colab_ollama_tunnel.ipynb)
 
 ---
 
@@ -123,11 +123,25 @@ Open the studio at `http://127.0.0.1:5173`.
 - If pricing rates are unconfigured, the studio reports token counts and the estimation limitation rather than fabricating `$0.00` spend. All cost figures are clearly labeled as local estimates, not an official Google billing statement.
 - Inspect live and historical usage via `GET /api/usage` or the **Usage** button in the top navigation bar.
 
-### 3. Local Ollama Pipeline (Deferred / Future Capability)
-`OllamaProvider` remains preserved as dormant code in `backend/providers/ollama_provider.py` so local keyframe/text inference can be activated in a future phase without modifying the frontend or rendering architecture. Do not require or start Ollama during the current Gemini-first phase.
+### 3. Ollama Pipeline (`AI_PROVIDER=ollama`) — local or Colab
 
-### 3. Offline Template Mode (`AI_PROVIDER=offline_template`)
-- **Ollama vs. Offline Template**: Ollama runs local LLM inference on your GPU/CPU; **Offline Template Mode runs zero LLMs and zero network requests**.
+1. Point `OLLAMA_BASE_URL` at `http://127.0.0.1:11434` **or** a Colab Cloudflare tunnel URL (`https://….trycloudflare.com`).
+2. Pull matching models (`OLLAMA_VISION_MODEL=qwen2.5vl:7b`, `OLLAMA_TEXT_MODEL=qwen2.5:7b` recommended for Colab T4).
+3. `OllamaProvider` extracts FFmpeg keyframes, calls `/api/chat` for clip analysis, then text EDL generation; audio beats stay local.
+
+**Colab runbook (recommended on weak GPUs):**
+
+1. Open [`notebooks/colab_ollama_tunnel.ipynb`](notebooks/colab_ollama_tunnel.ipynb) in Google Colab.
+2. Runtime → Change runtime type → **T4 GPU**.
+3. Run all cells; keep the final `cloudflared` cell running.
+4. Copy the printed `https://….trycloudflare.com` URL into `.env` as `OLLAMA_BASE_URL` (no trailing slash).
+5. Set `AI_PROVIDER=ollama`, restart uvicorn, confirm `/api/health` → `providers.ollama.available: true`.
+6. In the studio, switch **AI Provider** to Ollama, re-analyze clips, generate EDL, render.
+
+When the Colab session dies, re-run the notebook and update `OLLAMA_BASE_URL` (the tunnel hostname changes each time).
+
+### 4. Offline Template Mode (`AI_PROVIDER=offline_template`)
+- **Ollama vs. Offline Template**: Ollama runs LLM inference (local or Colab); **Offline Template Mode runs zero LLMs**.
 - Reuses any previously cached `ClipManifest`s and `AudioBeatMap`s, supports manual scene tagging (`PATCH /api/clips/{clip_hash}/tags`) for newly uploaded footage (never fabricating AI analysis), and builds beat-aligned EDLs from 5 built-in hospitality recipes or saved EDL templates (remapping old clip hashes to available clips).
 
 ---

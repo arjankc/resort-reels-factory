@@ -117,7 +117,7 @@ describe('Resort Reels Factory Studio UI', () => {
             JSON.stringify({
               status: 'ok',
               active_provider: currentProvider,
-              active_providers: ['gemini', 'offline_template'],
+              active_providers: ['gemini', 'ollama', 'offline_template'],
               ffmpeg_available: true,
               ffprobe_available: true,
               drawtext_available: true,
@@ -127,7 +127,12 @@ describe('Resort Reels Factory Studio UI', () => {
               cache_dir_ready: true,
               providers: {
                 gemini: { available: true, configured: true, message: 'Configured', models: ['gemini-4-hydrogen'] },
-                ollama: { available: false, configured: false, message: 'Deferred until future phase', models: [] },
+                ollama: {
+                  available: true,
+                  configured: true,
+                  message: 'Ollama ready (vision=qwen2.5vl:7b, text=qwen2.5:7b)',
+                  models: ['qwen2.5vl:7b', 'qwen2.5:7b'],
+                },
                 offline_template: { available: true, configured: true, message: 'Offline ready', models: [] },
               },
               stats: {
@@ -205,8 +210,8 @@ describe('Resort Reels Factory Studio UI', () => {
               gemini_configured: true,
               gemini_model: 'gemini-4-hydrogen',
               ollama_base_url: 'http://localhost:11434',
-              ollama_vision_model: 'qwen2.5vl:3b',
-              ollama_text_model: 'qwen2.5:3b',
+              ollama_vision_model: 'qwen2.5vl:7b',
+              ollama_text_model: 'qwen2.5:7b',
               output_width: 1080,
               output_height: 1920,
               output_fps: 30,
@@ -334,12 +339,12 @@ describe('Resort Reels Factory Studio UI', () => {
     expect(await screen.findByText('tropical_pulse.mp3')).toBeInTheDocument();
     expect(screen.getByText('118 BPM')).toBeInTheDocument();
 
-    // Provider switch exposes only Gemini API and Offline Template (Ollama deferred)
+    // Provider switch exposes Gemini, Ollama, and Offline Template
     const providerSelect = screen.getByLabelText('Active AI Provider') as HTMLSelectElement;
     const optionValues = Array.from(providerSelect.options).map((o) => o.value);
-    expect(optionValues).toEqual(['gemini', 'offline_template']);
-    await user.selectOptions(providerSelect, 'gemini');
-    await waitFor(() => expect(providerSelect).toHaveValue('gemini'));
+    expect(optionValues).toEqual(['gemini', 'ollama', 'offline_template']);
+    await user.selectOptions(providerSelect, 'ollama');
+    await waitFor(() => expect(providerSelect).toHaveValue('ollama'));
 
     // Usage & Budget modal displays estimate disclaimer and limitation
     await user.click(screen.getByRole('button', { name: /usage/i }));

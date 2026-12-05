@@ -94,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health():
         caps = check_renderer_capabilities(state.settings)
         gemini_health = await get_provider("gemini", settings=state.settings, cache_store=state.cache_store).health_check()
+        ollama_health = await get_provider("ollama", settings=state.settings, cache_store=state.cache_store).health_check()
         offline_health = await get_provider(
             "offline_template", settings=state.settings, cache_store=state.cache_store
         ).health_check()
@@ -111,11 +112,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "models": gemini_health.models,
             },
             "ollama": {
-                "available": False,
-                "configured": False,
-                "message": "Deferred until a future development phase (dormant)",
-                "models": [],
-                "details": {"deferred": True},
+                "available": ollama_health.available,
+                "configured": ollama_health.configured,
+                "message": ollama_health.message,
+                "models": ollama_health.models,
+                "details": ollama_health.details,
             },
             "offline_template": {
                 "available": offline_health.available,

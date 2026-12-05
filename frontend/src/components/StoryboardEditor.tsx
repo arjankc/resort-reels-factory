@@ -216,6 +216,7 @@ export function StoryboardEditor({
           >
             <option value="">Use Active Provider</option>
             <option value="gemini">Override: Gemini API</option>
+            <option value="ollama">Override: Ollama (Colab/Local)</option>
             <option value="offline_template">Override: Offline Template</option>
           </select>
 

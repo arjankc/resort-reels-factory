@@ -25,21 +25,17 @@ export function SettingsModal({ open, settings, health, onClose }: SettingsModal
           <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 space-y-1.5">
             <div className="font-semibold text-zinc-200">Active Provider Status</div>
             {health &&
-              (['gemini', 'offline_template'] as const).map((id) => {
+              (['gemini', 'ollama', 'offline_template'] as const).map((id) => {
                 const p = health.providers[id];
                 return (
                   <div key={id} className="flex items-start justify-between gap-3 border-t border-zinc-800/70 pt-1.5">
                     <span className="font-mono text-zinc-300">{id}</span>
-                    <span className={p.available ? 'text-right text-emerald-300' : 'text-right text-rose-300'}>
-                      {p.message}
+                    <span className={p?.available ? 'text-right text-emerald-300' : 'text-right text-rose-300'}>
+                      {p?.message ?? 'Unavailable'}
                     </span>
                   </div>
                 );
               })}
-            <div className="flex items-start justify-between gap-3 border-t border-zinc-800/70 pt-1.5 text-zinc-500">
-              <span className="font-mono">ollama</span>
-              <span className="text-right">Deferred until future phase (dormant)</span>
-            </div>
           </div>
 
           <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 space-y-1.5">

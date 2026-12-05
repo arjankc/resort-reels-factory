@@ -9,7 +9,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ProviderName = Literal["gemini", "ollama", "offline_template"]
-ACTIVE_PROVIDERS: tuple[str, ...] = ("gemini", "offline_template")
+ACTIVE_PROVIDERS: tuple[str, ...] = ("gemini", "ollama", "offline_template")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,9 +54,9 @@ class Settings(BaseSettings):
 
     # Ollama
     ollama_base_url: str = Field(default="http://localhost:11434", alias="OLLAMA_BASE_URL")
-    ollama_vision_model: str = Field(default="qwen2.5vl:3b", alias="OLLAMA_VISION_MODEL")
-    ollama_text_model: str = Field(default="qwen2.5:3b", alias="OLLAMA_TEXT_MODEL")
-    ollama_timeout_sec: int = Field(default=120, alias="OLLAMA_TIMEOUT_SEC")
+    ollama_vision_model: str = Field(default="qwen2.5vl:7b", alias="OLLAMA_VISION_MODEL")
+    ollama_text_model: str = Field(default="qwen2.5:7b", alias="OLLAMA_TEXT_MODEL")
+    ollama_timeout_sec: int = Field(default=300, alias="OLLAMA_TIMEOUT_SEC")
 
     # Media / FFmpeg
     ffmpeg_binary: str = Field(default="ffmpeg", alias="FFMPEG_BINARY")

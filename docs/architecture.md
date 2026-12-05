@@ -42,7 +42,7 @@ flowchart LR
 ### 3. Provider Independence
 - `AIProvider` in `backend/providers/base.py` defines `analyze_clip`, `analyze_audio`, `direct_reel`, and `health_check`.
 - `gemini`: Uses `google-genai` Files API + `generate_content` with `response_mime_type="application/json"` and `response_schema`, deleting temporary remote files after use.
-- `ollama`: Extracts 3 keyframes (`10%`, `50%`, `90%`) via FFmpeg and sends them to `/api/chat` on `OLLAMA_BASE_URL` with JSON schema `format`. Verifies server and model availability upfront without silent fallback.
+- `ollama`: Extracts 3 keyframes (`10%`, `50%`, `90%`) via FFmpeg and sends them to `/api/chat` on `OLLAMA_BASE_URL` (localhost or Colab Cloudflare tunnel) with JSON schema `format`. Verifies server and model availability upfront without silent fallback. Colab setup: `notebooks/colab_ollama_tunnel.ipynb`.
 - `offline_template`: Zero network or LLM calls. Uses cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDL templates with smart scene remapping. Supports manual tagging for unanalyzed footage.
 
 ### 4. Local Beat Synchronization

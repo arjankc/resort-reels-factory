@@ -14,8 +14,16 @@ interface TopNavProps {
 
 const PROVIDER_LABELS: Record<ActiveProviderId, string> = {
   gemini: 'Gemini API',
+  ollama: 'Ollama (Colab/Local)',
   offline_template: 'Offline Template',
 };
+
+function asActiveProvider(provider: ProviderId): ActiveProviderId {
+  if (provider === 'ollama' || provider === 'offline_template' || provider === 'gemini') {
+    return provider;
+  }
+  return 'gemini';
+}
 
 export function TopNav({
   health,
@@ -27,12 +35,22 @@ export function TopNav({
   onOpenUsage,
   onOpenSettings,
 }: TopNavProps) {
-  const effectiveProvider: ActiveProviderId =
-    activeProvider === 'offline_template' ? 'offline_template' : 'gemini';
+  const effectiveProvider = asActiveProvider(activeProvider);
   const providerStatus = health?.providers?.[effectiveProvider];
   const isAvailable = providerStatus?.available ?? false;
   const usageToday = health?.gemini_usage_today;
   const budgetAlert = usageToday?.stop_reached || usageToday?.warning_active;
+
+  const statusLabel =
+    effectiveProvider === 'offline_template'
+      ? 'Offline Ready'
+      : isAvailable
+        ? effectiveProvider === 'ollama'
+          ? 'Ollama Ready'
+          : 'Connected'
+        : effectiveProvider === 'gemini' && usageToday?.stop_reached
+          ? 'Budget Stop'
+          : 'Unavailable';
 
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md">
@@ -65,7 +83,7 @@ export function TopNav({
             <span className="text-zinc-400">Cache Hits</span>
             <span className="text-zinc-600">·</span>
             <span className="text-emerald-400">
-              {stats?.gemini_model_requests ?? 0} Cloud Requests
+              {stats?.gemini_model_requests ?? 0} Cloud · {stats?.ollama_requests ?? 0} Ollama
             </span>
           </div>
         </div>
@@ -85,6 +103,7 @@ export function TopNav({
               className="rounded bg-zinc-950 px-2 py-1 text-xs font-medium text-zinc-100 outline-none ring-1 ring-zinc-700 focus:ring-amber-500"
             >
               <option value="gemini">{PROVIDER_LABELS.gemini}</option>
+              <option value="ollama">{PROVIDER_LABELS.ollama}</option>
               <option value="offline_template">{PROVIDER_LABELS.offline_template}</option>
             </select>
 
@@ -103,13 +122,7 @@ export function TopNav({
               ) : (
                 <Wifi className="h-3 w-3" />
               )}
-              {effectiveProvider === 'offline_template'
-                ? 'Offline Ready'
-                : isAvailable
-                  ? 'Connected'
-                  : usageToday?.stop_reached
-                    ? 'Budget Stop'
-                    : 'Unavailable'}
+              {statusLabel}
             </span>
           </div>
 

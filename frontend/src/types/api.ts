@@ -1,5 +1,5 @@
-export type ActiveProviderId = 'gemini' | 'offline_template';
-export type ProviderId = ActiveProviderId | 'ollama';
+export type ActiveProviderId = 'gemini' | 'ollama' | 'offline_template';
+export type ProviderId = ActiveProviderId;
 export type TextSafeZone = 'top' | 'center' | 'bottom';
 export type TransitionType = 'cut' | 'fade' | 'zoom_in' | 'slide' | 'wipe';
 export type JobStatus = 'queued' | 'preparing' | 'rendering' | 'validating' | 'completed' | 'failed';
