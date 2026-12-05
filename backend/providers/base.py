@@ -71,6 +71,7 @@ class AIProvider(ABC):
         vibe: str,
         target_duration: int,
         *,
+        audio_start_sec: float | None = None,
         template_id: str | None = None,
     ) -> EditDecisionList:
         """Generate a beat-aligned, validated EditDecisionList."""

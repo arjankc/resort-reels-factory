@@ -89,12 +89,22 @@ def build_beat_grid(
     audio: AudioBeatMap,
     target_duration: int,
     pacing: str,
+    audio_start_sec: float = 0.0,
 ) -> list[float]:
     """Build target cumulative boundary timestamps (excluding 0.0) aligned to audio beats."""
     min_seg = 1.1 if pacing == "fast_montage" else (2.6 if pacing == "slow_relaxed" else 1.8)
     max_seg = 2.6 if pacing == "fast_montage" else (5.0 if pacing == "slow_relaxed" else 3.8)
 
-    raw_cuts = [c for c in audio.cut_timestamps if 0.6 <= c <= target_duration + 0.5]
+    # We shift the relevant cut timestamps back to 0.0 to match the audio trimming in FFmpeg.
+    start = audio_start_sec
+    end = start + target_duration
+    
+    # Take cuts in the desired window and zero-reference them
+    raw_cuts = [
+        round(c - start, 3) 
+        for c in audio.cut_timestamps 
+        if start + 0.6 <= c <= end + 0.5
+    ]
 
     # Extend beat grid using BPM if audio track is shorter than target_duration
     if (not raw_cuts or raw_cuts[-1] < target_duration - min_seg) and audio.bpm and audio.bpm > 20:

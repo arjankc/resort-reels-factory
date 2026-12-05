@@ -290,6 +290,7 @@ class EditDecisionList(BaseModel):
 
     # Server / Template Metadata
     audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    audio_start_sec: float = Field(default=0.0, ge=0.0)
     is_saved_template: bool = False
     notes: list[str] = Field(default_factory=list)
     schema_version: int = Field(default=1, ge=1)
@@ -421,6 +422,7 @@ class GenerateEDLRequest(BaseModel):
 
     clip_hashes: list[str] = Field(min_length=1)
     audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    audio_start_sec: float | None = None
     vibe: str = Field(min_length=1, max_length=100)
     target_duration: Literal[15, 30] = 15
     provider: ProviderId | None = None

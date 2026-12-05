@@ -261,9 +261,10 @@ class ReelRenderer:
                         ]
                     )
 
-            # Input N: looped user audio track
+            # Input N: looped user audio track (with offset)
             audio_input_idx = len(edl.segments)
-            cmd.extend(["-stream_loop", "-1", "-i", str(audio_path)])
+            audio_start_opt = ["-ss", str(edl.audio_start_sec)] if getattr(edl, "audio_start_sec", 0.0) > 0.0 else []
+            cmd.extend(["-stream_loop", "-1"] + audio_start_opt + ["-i", str(audio_path)])
 
             filter_chains: list[str] = []
             seg_durations: list[float] = []
@@ -325,8 +326,8 @@ class ReelRenderer:
                         y_expr = _drawtext_y_expr(seg.text_position)
                         filters.append(
                             f"drawtext={font_opt}textfile='{escaped_txt}':reload=0:"
-                            f"fontsize=60:fontcolor=white:borderw=4:bordercolor=black@0.85:"
-                            f"shadowx=2:shadowy=2:shadowcolor=black@0.65:line_spacing=12:"
+                            f"fontsize=72:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=30:"
+                            f"shadowx=4:shadowy=4:shadowcolor=black@0.9:line_spacing=12:"
                             f"x=(w-text_w)/2:y={y_expr}"
                         )
 
