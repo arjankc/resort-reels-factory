@@ -9,6 +9,7 @@ Registered directories live in `data/library/sources.json`.
 - Default bootstrap (when present): `data/library/resources/videos`, `images`, `music`
 - Roots must resolve under `MEDIA_ALLOWED_ROOTS` (defaults to the project root, plus comma-separated absolute paths from `.env`)
 - Blocked as sources / walk prune: `.git`, `.venv`, `node_modules`, `data/cache`, `data/outputs`, `data/jobs`, `data/thumbnails`, uploads
+- **Audio sources** (`source_type=audio`, e.g. Treebones Music): `.mp3`/`.wav`/… plus video containers (`.mp4`, `.mov`, `.m4v`, `.webm`) with an audio stream are indexed as `media_type=audio` for use as music. The same containers under `videos` / `mixed` stay video.
 
 ## Assets
 

@@ -73,8 +73,12 @@ SKIP_DIR_NAMES = {
 
 SAFE_SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 
+# Video containers that may hold music tracks under audio-typed sources (e.g. TikTok exports).
+AUDIO_CONTAINER_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
+
 
 def _ext_kind(path: Path) -> MediaKind | None:
+    """Extension-only kind (videos/images/mixed sources)."""
     ext = path.suffix.lower()
     if ext in ALLOWED_VIDEO_EXTENSIONS:
         return "video"
@@ -83,6 +87,18 @@ def _ext_kind(path: Path) -> MediaKind | None:
     if ext in ALLOWED_IMAGE_EXTENSIONS:
         return "image"
     return None
+
+
+def _kind_for_path(path: Path, source: MediaSource) -> MediaKind | None:
+    """Classify media; audio sources treat video containers with music as audio."""
+    ext = path.suffix.lower()
+    if source.source_type == "audio":
+        if ext in ALLOWED_AUDIO_EXTENSIONS or ext in AUDIO_CONTAINER_EXTENSIONS:
+            return "audio"
+        if ext in ALLOWED_IMAGE_EXTENSIONS:
+            return None
+        return None
+    return _ext_kind(path)
 
 
 class MediaLibraryService:
@@ -388,12 +404,12 @@ class MediaLibraryService:
     # Scanning
     # ------------------------------------------------------------------
 
-    def _iter_media_files(self, root: Path) -> list[Path]:
+    def _iter_media_files(self, root: Path, source: MediaSource) -> list[Path]:
         found: list[Path] = []
         for dirpath, dirnames, filenames in os_walk_skip(root):
             for name in filenames:
                 path = Path(dirpath) / name
-                if _ext_kind(path) is not None:
+                if _kind_for_path(path, source) is not None:
                     found.append(path)
         return found
 
@@ -411,7 +427,7 @@ class MediaLibraryService:
         full_verify: bool,
         errors: list[str],
     ) -> MediaAsset | None:
-        kind = _ext_kind(path)
+        kind = _kind_for_path(path, source)
         if kind is None:
             return None
         try:
@@ -436,6 +452,7 @@ class MediaLibraryService:
 
         if (
             existing_by_path
+            and existing_by_path.media_type == kind
             and not full_verify
             and any(
                 Path(loc.path).resolve() == path.resolve()
@@ -504,6 +521,7 @@ class MediaLibraryService:
             # Prefer first available location's filename for display if current missing
             asset = existing.model_copy(
                 update={
+                    "media_type": kind,
                     "locations": locations,
                     "available": True,
                     "filename": path.name,
@@ -513,11 +531,11 @@ class MediaLibraryService:
                     "modified_at": mtime,
                     "indexed_at": utc_now(),
                     "duration_sec": duration if duration is not None else existing.duration_sec,
-                    "width": width or existing.width,
-                    "height": height or existing.height,
-                    "fps": fps or existing.fps,
-                    "aspect_ratio": aspect or existing.aspect_ratio,
-                    "video_codec": codec or existing.video_codec,
+                    "width": width if kind == "video" or kind == "image" else None,
+                    "height": height if kind == "video" or kind == "image" else None,
+                    "fps": fps if kind == "video" else None,
+                    "aspect_ratio": aspect if kind in {"video", "image"} else None,
+                    "video_codec": codec if kind == "video" else None,
                     "audio_present": has_audio if has_audio is not None else existing.audio_present,
                     "sample_rate": sample_rate or existing.sample_rate,
                     "channels": channels or existing.channels,
@@ -526,7 +544,7 @@ class MediaLibraryService:
                     "thumbnail_path": (
                         str(thumb.relative_to(self.settings.data_path))
                         if thumb and thumb.exists()
-                        else existing.thumbnail_path
+                        else (None if kind == "audio" else existing.thumbnail_path)
                     ),
                 }
             )
@@ -613,7 +631,7 @@ class MediaLibraryService:
             except ValueError as exc:
                 job.error_summary.append(str(exc))
                 continue
-            for f in self._iter_media_files(root):
+            for f in self._iter_media_files(root, src):
                 candidates.append((src, f))
 
         job = self._update_scan_job(

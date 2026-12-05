@@ -18,6 +18,7 @@ No media was moved or uploaded to AI during discovery.
 Notes:
 - Many video filenames contain spaces (e.g. `202606131354 (1).mp4`, WhatsApp exports).
 - Content is Treebones / hospitality B-roll mixed with some social downloads; editorial tagging is required for campaign use.
+- **Music folder MP4s:** place soundtrack exports (often `.mp4` from social apps) in `data/library/resources/music`. After adding files, re-scan **Treebones Music** in Media Library (or `POST /api/library/sources/treebones-music/scan?full_verify=true`) so they index as audio, not video.
 
 ## Application-managed media (not source folders)
 

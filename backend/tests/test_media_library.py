@@ -98,6 +98,34 @@ def _make_jpeg(path: Path) -> Path:
     return path
 
 
+def _make_mp4_with_audio(path: Path, *, duration: float = 4.0) -> Path:
+    """MP4 container with video + sine audio (music-export style)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=navy:s=640x360:r=30:d={duration}",
+        "-f",
+        "lavfi",
+        "-i",
+        f"sine=frequency=440:sample_rate=44100:duration={duration}",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        str(path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=40, shell=False)
+    assert proc.returncode == 0, proc.stderr
+    return path
+
+
 @pytest.fixture
 def library_env(tmp_path: Path):
     # Keep media under PROJECT_ROOT-ish path: Settings defaults MEDIA roots to PROJECT_ROOT.
@@ -354,3 +382,46 @@ def test_render_from_library_source_unchanged(tmp_path: Path) -> None:
         assert compute_sha256_file(clip) == sha_clip
         # No silent copy into uploads for this hash
         assert not list((tmp_path / "data" / "uploads" / "clips").glob(f"{sha_clip}.*"))
+
+
+def test_audio_source_indexes_mp4_as_music(library_env) -> None:
+    """MP4 under source_type=audio is music; same file under videos stays video."""
+    settings, store, svc, media_root = library_env
+    music_dir = media_root / "music_tracks"
+    video_dir = media_root / "broll"
+    music_dir.mkdir()
+    video_dir.mkdir()
+
+    track = _make_mp4_with_audio(music_dir / "hook_song.mp4", duration=3.0)
+    # Distinct bytes for the videos-source control (same container shape)
+    broll = _make_mp4_with_audio(video_dir / "hook_song.mp4", duration=2.5)
+
+    music_src = svc.register_source(
+        MediaSourceCreateRequest(name="Music Folder", root_path=str(music_dir), source_type="audio")
+    )
+    video_src = svc.register_source(
+        MediaSourceCreateRequest(name="Videos Folder", root_path=str(video_dir), source_type="videos")
+    )
+
+    assert _wait_scan(svc, svc.start_scan(source_id=music_src.source_id)).status == "completed"
+    assert _wait_scan(svc, svc.start_scan(source_id=video_src.source_id)).status == "completed"
+
+    music_sha = compute_sha256_file(track)
+    video_sha = compute_sha256_file(broll)
+    music_asset = svc.get_asset(music_sha)
+    video_asset = svc.get_asset(video_sha)
+    assert music_asset is not None
+    assert music_asset.media_type == "audio"
+    assert music_asset.duration_sec and music_asset.duration_sec > 0
+    assert music_asset.sample_rate
+    assert video_asset is not None
+    assert video_asset.media_type == "video"
+
+    resolved = store.resolve_audio_file(music_sha)
+    assert resolved is not None
+    assert resolved.resolve() == track.resolve()
+    assert store.resolve_clip_file(music_sha) is None
+
+    beat = svc.materialize_audio_for_studio(music_sha)
+    assert beat.audio_hash == music_sha
+    assert beat.duration_sec > 0

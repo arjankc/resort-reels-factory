@@ -149,7 +149,7 @@ When the Colab session dies, re-run the notebook and update `OLLAMA_BASE_URL` (t
 
 ## Local media library
 
-Place footage under `data/library/resources/{videos,images,music}` (or register any folder under `MEDIA_ALLOWED_ROOTS`). On startup the three resources folders are registered when present. Open **Media Library** in the app to scan, filter by editorial tags, multi-select, and **Add to Storyboard** — uploads remain a secondary ingest path. Scans never call Gemini/Ollama; Analyze is explicit.
+Place footage under `data/library/resources/{videos,images,music}` (or register any folder under `MEDIA_ALLOWED_ROOTS`). On startup the three resources folders are registered when present. Open **Media Library** in the app to scan, filter by editorial tags, multi-select, and **Add to Storyboard** — uploads remain a secondary ingest path. Scans never call Gemini/Ollama; Analyze is explicit. Soundtrack `.mp4` / `.mov` files in the **music** folder are indexed as audio (use **Scan** on Treebones Music after adding them).
 
 ```bash
 # List sources / start scan / list assets
