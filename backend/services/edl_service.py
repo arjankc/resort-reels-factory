@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 from backend.config import Settings, get_settings
 from backend.schemas import (
+    SUGGESTED_SCENE_TAGS,
     AudioBeatMap,
     ClipManifest,
     EDLDraft,
@@ -19,18 +21,54 @@ from backend.schemas import (
     utc_now,
 )
 
+# Common one-word moods / taxonomy leftovers models copy into overlay_text.
+_TAXONOMY_MOOD_WORDS = frozenset(
+    {
+        "cozy",
+        "serene",
+        "relaxed",
+        "warm",
+        "calm",
+        "peaceful",
+        "luxury",
+        "luxurious",
+        "romantic",
+        "vibrant",
+        "elegant",
+        "quiet",
+        "escape",
+        "room",
+        "dining",
+        "spa",
+        "pool",
+        "food",
+        "nature",
+        "architecture",
+        "sunset",
+        "activity",
+        "people",
+        "other",
+        "unanalyzed",
+    }
+)
+
 VIBE_DIRECTIONS: dict[str, dict] = {
     "POV: Hidden Luxury Escape": {
-        "preferred_scenes": ["architecture", "mountain_view", "pool", "room_tour", "sunset", "spa", "nature"],
+        "preferred_scenes": ["architecture", "mountain_view", "pool", "room_view", "sunset", "spa", "nature"],
         "pacing": "medium_cinematic",
         "min_seg_sec": 2.0,
         "max_seg_sec": 4.5,
         "default_transitions": ["cut", "slide", "zoom_in", "wipe"],
         "guidance": (
-            "Aspirational and immersive hospitality reveal. Structure: HOOK (0-2s strongest visual) → "
-            "PROOF (spaces/amenities) → FEELING (sunset/detail) → soft CTA overlay. "
+            "Aspirational and immersive hospitality reveal. Structure: HOOK (0-2s strongest visual) -> "
+            "PROOF (spaces/amenities) -> FEELING (sunset/detail) -> soft CTA overlay. "
             "Open hard-cut on the highest hook_score clip; mix slide/wipe sparingly; punchy 2-5 word overlays."
         ),
+        "template_name": "Luxury Escape Seed Recipe",
+        "hook_caption": "POV: You found your quiet escape",
+        "social_caption": "Stepping away from the noise for golden light, calm spaces, and slow resort hours.",
+        "hashtags": ["#ResortEscape", "#LuxuryTravel", "#HiddenGem", "#HospitalityReels", "#TravelMoments"],
+        "overlays": ["POV: Hidden escape", "", "Slow down here", "", "Save this spot"],
     },
     "Fast Beat-Drop Montage": {
         "preferred_scenes": ["pool", "activity", "sunset", "people", "mountain_view", "architecture", "food"],
@@ -39,13 +77,18 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "max_seg_sec": 2.6,
         "default_transitions": ["cut", "zoom_in", "wipe", "cut"],
         "guidance": (
-            "High-energy viral montage. Structure: HOOK → rapid PROOF cuts on beats → DROP visual → CTA. "
+            "High-energy viral montage. Structure: HOOK -> rapid PROOF cuts on beats -> DROP visual -> CTA. "
             "First 1.5s must be the highest hook_score clip with a 2-4 word ALL-CAPS style overlay. "
             "Prefer hard cuts and zoom_in; use wipe at the drop; keep most overlays empty on filler cuts."
         ),
+        "template_name": "Fast Beat-Drop Montage Recipe",
+        "hook_caption": "Wait for the beat drop",
+        "social_caption": "Every frame synced to the rhythm. A quick look around the property from sunrise to dusk.",
+        "hashtags": ["#TravelMontage", "#BeatDrop", "#ResortVibes", "#ReelsEdit", "#WeekendEscape"],
+        "overlays": ["Wait for it", "", "Right on cue", "", "Weekend mode"],
     },
     "Cozy Slow Morning": {
-        "preferred_scenes": ["room_tour", "food", "dining", "nature", "mountain_view", "spa"],
+        "preferred_scenes": ["room_view", "food", "dining", "nature", "mountain_view", "spa"],
         "pacing": "slow_relaxed",
         "min_seg_sec": 2.8,
         "max_seg_sec": 5.2,
@@ -54,6 +97,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
             "Relaxed morning atmosphere with soft fades/slides, calm visual progression, and sparse text. "
             "Still open with the strongest cozy hook (coffee/light/view); prioritize room, food, nature."
         ),
+        "template_name": "Cozy Slow Morning Recipe",
+        "hook_caption": "Mornings like this",
+        "social_caption": "Unrushed mornings, soft light, and peaceful views before the day begins.",
+        "hashtags": ["#SlowMorning", "#CozyStay", "#MorningRoutine", "#ResortLife", "#PeacefulSpaces"],
+        "overlays": ["Slow mornings", "", "No rush today", "", "Stay awhile"],
     },
     "Food and Sunset Highlights": {
         "preferred_scenes": ["food", "dining", "sunset", "bonfire", "pool", "mountain_view"],
@@ -62,9 +110,14 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "max_seg_sec": 3.8,
         "default_transitions": ["cut", "wipe", "zoom_in", "slide"],
         "guidance": (
-            "Warm evening hospitality story: food close-ups → dining atmosphere → sunset/fire. "
+            "Warm evening hospitality story: food close-ups -> dining atmosphere -> sunset/fire. "
             "Open on the most appetizing or golden-hour hook; factual inviting overlays only; never invent dishes."
         ),
+        "template_name": "Food & Sunset Highlights Recipe",
+        "hook_caption": "Golden hour & table views",
+        "social_caption": "From afternoon light to evening dining moments worth lingering over.",
+        "hashtags": ["#GoldenHour", "#ResortDining", "#SunsetViews", "#Hospitality", "#EveningVibes"],
+        "overlays": ["Golden hour", "", "Table views", "", "Until sunset"],
     },
     "Nature and Relaxation": {
         "preferred_scenes": ["nature", "spa", "mountain_view", "pool", "bonfire", "sunset"],
@@ -76,6 +129,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
             "Restorative nature and wellness pacing. Favor serene landscapes, water, spa, and firelight. "
             "Gentle fades/slides; uncluttered short overlays; still protect a strong opening landscape hook."
         ),
+        "template_name": "Nature & Relaxation Recipe",
+        "hook_caption": "Breathe in the quiet",
+        "social_caption": "Surrounded by fresh air, calm water, and open skies.",
+        "hashtags": ["#NatureRetreat", "#WellnessTravel", "#Relaxation", "#ScenicStay", "#Unwind"],
+        "overlays": ["Breathe out", "", "Quiet air", "", "Reset here"],
     },
 }
 
@@ -86,6 +144,124 @@ def get_vibe_config(vibe: str) -> tuple[str, dict]:
     if norm in VIBE_DIRECTIONS:
         return norm, VIBE_DIRECTIONS[norm]
     return norm, VIBE_DIRECTIONS["POV: Hidden Luxury Escape"]
+
+
+def _normalize_overlay_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.strip().lower()).strip()
+
+
+def _taxonomy_forbidden_keys(clips: list[ClipManifest]) -> frozenset[str]:
+    keys = set(SUGGESTED_SCENE_TAGS) | set(_TAXONOMY_MOOD_WORDS)
+    for clip in clips:
+        keys.add(_normalize_overlay_key(clip.scene_tag))
+        keys.add(_normalize_overlay_key(clip.mood))
+        # Underscored tags also appear as spaced words: room_view -> room view / roomview
+        keys.add(clip.scene_tag.replace("_", " ").lower())
+        keys.add(clip.scene_tag.replace("_", "").lower())
+    return frozenset(k for k in keys if k)
+
+
+def is_weak_overlay_text(text: str, *, forbidden: frozenset[str]) -> bool:
+    """True when overlay is empty of story value (taxonomy / one-word mood tag)."""
+    cleaned = text.strip()
+    if not cleaned:
+        return False  # empty filler overlays are intentional
+    key = _normalize_overlay_key(cleaned)
+    if not key:
+        return True
+    if key in forbidden:
+        return True
+    tokens = key.split()
+    if len(tokens) == 1 and (tokens[0] in forbidden or len(tokens[0]) <= 12 and tokens[0] in _TAXONOMY_MOOD_WORDS):
+        return True
+    # Underscore taxonomy like room_view written as "Room view"
+    if len(tokens) <= 2 and "".join(tokens) in {t.replace("_", "") for t in SUGGESTED_SCENE_TAGS}:
+        return True
+    # "Serene spa" / "Cozy room" — every token is still taxonomy, not a story beat
+    if 1 < len(tokens) <= 3 and all(t in forbidden for t in tokens):
+        return True
+    return False
+
+
+def is_weak_hook_caption(text: str, *, forbidden: frozenset[str]) -> bool:
+    cleaned = text.strip()
+    if not cleaned:
+        return True
+    tokens = _normalize_overlay_key(cleaned).split()
+    if len(tokens) <= 2 and is_weak_overlay_text(cleaned, forbidden=forbidden):
+        return True
+    if len(tokens) <= 1:
+        return True
+    return False
+
+
+def sanitize_story_copy(
+    *,
+    segments: list[EDLSegment],
+    hook_caption: str,
+    social_post_caption: str,
+    hashtags: list[str],
+    clips: list[ClipManifest],
+    vibe_cfg: dict,
+) -> tuple[list[EDLSegment], str, str, list[str]]:
+    """Replace taxonomy/one-word overlays and weak hooks with vibe-native story phrases."""
+    forbidden = _taxonomy_forbidden_keys(clips)
+    recipe_overlays: list[str] = list(vibe_cfg.get("overlays") or [])
+    fallback_hook = str(vibe_cfg.get("hook_caption") or "POV: You found your quiet escape")
+    fallback_social = str(vibe_cfg.get("social_caption") or social_post_caption)
+    fallback_tags = list(vibe_cfg.get("hashtags") or hashtags)
+
+    phrase_pool = [p for p in recipe_overlays if p.strip()]
+    phrase_idx = 0
+
+    def next_phrase() -> str:
+        nonlocal phrase_idx
+        if not phrase_pool:
+            return "Stay awhile"
+        phrase = phrase_pool[phrase_idx % len(phrase_pool)]
+        phrase_idx += 1
+        return phrase
+
+    sanitized: list[EDLSegment] = []
+    for idx, seg in enumerate(segments):
+        overlay = seg.overlay_text.strip()
+        recipe_slot = recipe_overlays[idx] if idx < len(recipe_overlays) else None
+
+        if idx == 0:
+            # Opener must always carry a punchy story line.
+            if is_weak_overlay_text(overlay, forbidden=forbidden) or not overlay:
+                if recipe_slot and recipe_slot.strip() and not is_weak_overlay_text(recipe_slot, forbidden=forbidden):
+                    overlay = recipe_slot.strip()
+                elif hook_caption.strip() and not is_weak_hook_caption(hook_caption, forbidden=forbidden):
+                    overlay = hook_caption.strip()[:48]
+                else:
+                    overlay = next_phrase()
+        elif recipe_slot == "":
+            # Preserve sparse filler pattern from vibe recipe.
+            overlay = ""
+        else:
+            if is_weak_overlay_text(overlay, forbidden=forbidden):
+                if recipe_slot and recipe_slot.strip():
+                    overlay = recipe_slot.strip()
+                else:
+                    # Alternate empty filler vs story phrase for slots beyond the recipe.
+                    overlay = next_phrase() if idx % 2 == 0 else ""
+
+        sanitized.append(seg.model_copy(update={"overlay_text": overlay}))
+
+    hook = hook_caption.strip()
+    if is_weak_hook_caption(hook, forbidden=forbidden):
+        hook = fallback_hook
+
+    social = social_post_caption.strip()
+    if not social or is_weak_hook_caption(social, forbidden=forbidden):
+        social = fallback_social
+
+    tags = [t.strip() for t in hashtags if t and t.strip()]
+    if len(tags) < 2:
+        tags = fallback_tags
+
+    return sanitized, hook, social, tags
 
 
 def build_beat_grid(
@@ -101,11 +277,11 @@ def build_beat_grid(
     # We shift the relevant cut timestamps back to 0.0 to match the audio trimming in FFmpeg.
     start = audio_start_sec
     end = start + target_duration
-    
+
     # Take cuts in the desired window and zero-reference them
     raw_cuts = [
-        round(c - start, 3) 
-        for c in audio.cut_timestamps 
+        round(c - start, 3)
+        for c in audio.cut_timestamps
         if start + 0.6 <= c <= end + 0.5
     ]
 
@@ -184,7 +360,7 @@ def check_vibe_scene_notes(clips: list[ClipManifest], vibe: str) -> list[str]:
         notes.append(
             "No food, dining, or sunset scenes were found in the selected clips; adapted sequence using best available resort footage."
         )
-    elif vibe == "Cozy Slow Morning" and not (tags & {"room_tour", "food", "dining", "nature"}):
+    elif vibe == "Cozy Slow Morning" and not (tags & {"room_view", "food", "dining", "nature"}):
         notes.append(
             "No room, food, or nature scenes were found; adapted Cozy Slow Morning pacing to available clips."
         )
@@ -354,6 +530,15 @@ def reconcile_edl_draft(
                 ns, ne = clamp_segment_to_clip(last_clip, needed_dur, preferred_start=0.0)
                 segments[-1] = last_seg.model_copy(update={"trim_start": ns, "trim_end": ne})
 
+    segments, hook_caption, social_post_caption, hashtags = sanitize_story_copy(
+        segments=segments,
+        hook_caption=draft.hook_caption,
+        social_post_caption=draft.social_post_caption,
+        hashtags=list(draft.hashtags),
+        clips=clips,
+        vibe_cfg=vibe_cfg,
+    )
+
     notes = check_vibe_scene_notes(clips, norm_vibe)
     if extra_notes:
         notes.extend(extra_notes)
@@ -361,13 +546,13 @@ def reconcile_edl_draft(
     edl_id = f"edl_{uuid4().hex[:12]}"
     return EditDecisionList(
         edl_id=edl_id,
-        template_name=draft.template_name.strip(),
+        template_name=draft.template_name.strip() or str(vibe_cfg.get("template_name") or norm_vibe),
         target_vibe=norm_vibe,
         target_duration_sec=target_duration,
         total_duration_sec=calculate_edl_duration(segments),
-        hook_caption=draft.hook_caption.strip(),
-        social_post_caption=draft.social_post_caption.strip(),
-        hashtags=draft.hashtags,
+        hook_caption=hook_caption,
+        social_post_caption=social_post_caption,
+        hashtags=hashtags,
         segments=segments,
         audio_hash=audio.audio_hash,
         is_saved_template=False,

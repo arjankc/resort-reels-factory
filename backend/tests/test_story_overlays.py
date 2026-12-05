@@ -1,0 +1,175 @@
+"""Storytelling overlay sanitization for weak LLM taxonomy copy."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from backend.config import Settings
+from backend.schemas import AudioBeatMap, ClipManifest, EDLDraft, EDLSegment, EDLSegmentDraft
+from backend.services.edl_service import (
+    _taxonomy_forbidden_keys,
+    get_vibe_config,
+    is_weak_hook_caption,
+    is_weak_overlay_text,
+    reconcile_edl_draft,
+    sanitize_story_copy,
+)
+
+
+@pytest.fixture
+def isolated_settings(tmp_path: Path) -> Settings:
+    cfg = Settings(
+        DATA_DIR=str(tmp_path / "data"),
+        AI_PROVIDER="offline_template",
+        GEMINI_API_KEY="",
+        OLLAMA_BASE_URL="http://127.0.0.1:59999",
+    )
+    cfg.ensure_data_dirs()
+    return cfg
+
+
+def _clip(i: int, tag: str, mood: str) -> ClipManifest:
+    return ClipManifest(
+        clip_hash=f"{i}" * 64,
+        filename=f"{tag}.mp4",
+        duration_sec=6.0,
+        scene_tag=tag,
+        mood=mood,
+        camera_motion="static",
+        hook_score=5 + i,
+        best_segment_start=0.0,
+        best_segment_end=3.0,
+        text_safe_zone="top",
+        visual_summary=f"A resort {tag.replace('_', ' ')} moment with soft light.",
+        analyzed=True,
+        provider="ollama",
+    )
+
+
+def test_taxonomy_overlays_are_weak() -> None:
+    clips = [_clip(1, "dining", "cozy"), _clip(2, "architecture", "serene")]
+    forbidden = _taxonomy_forbidden_keys(clips)
+    assert is_weak_overlay_text("Dining", forbidden=forbidden)
+    assert is_weak_overlay_text("Cozy", forbidden=forbidden)
+    assert is_weak_overlay_text("Architecture", forbidden=forbidden)
+    assert is_weak_overlay_text("Room", forbidden=forbidden)
+    assert is_weak_overlay_text("Serene spa", forbidden=forbidden)
+    assert is_weak_overlay_text("Cozy room", forbidden=forbidden)
+    assert not is_weak_overlay_text("Slow down here", forbidden=forbidden)
+    assert not is_weak_overlay_text("Natural beauty", forbidden=forbidden)
+    assert is_weak_hook_caption("Escape", forbidden=forbidden)
+    assert not is_weak_hook_caption("POV: You found your quiet escape", forbidden=forbidden)
+
+
+def test_sanitize_story_copy_replaces_taxonomy() -> None:
+    clips = [
+        _clip(1, "dining", "cozy"),
+        _clip(2, "architecture", "serene"),
+        _clip(3, "spa", "relaxed"),
+        _clip(4, "room_view", "cozy"),
+        _clip(5, "nature", "calm"),
+    ]
+    _, vibe_cfg = get_vibe_config("POV: Hidden Luxury Escape")
+    segments = [
+        EDLSegment(
+            segment_id=f"seg_{i:02d}",
+            clip_hash=c.clip_hash,
+            trim_start=0.0,
+            trim_end=2.0,
+            transition="cut",
+            overlay_text=text,
+            text_position="top",
+        )
+        for i, (c, text) in enumerate(
+            zip(clips, ["Dining", "Cozy", "Architecture", "Spa", "Room"], strict=True),
+            start=1,
+        )
+    ]
+    cleaned, hook, social, tags = sanitize_story_copy(
+        segments=segments,
+        hook_caption="Escape",
+        social_post_caption="Luxury",
+        hashtags=["#Escape"],
+        clips=clips,
+        vibe_cfg=vibe_cfg,
+    )
+    overlays = [s.overlay_text for s in cleaned]
+    assert overlays[0] == "POV: Hidden escape"
+    assert overlays[1] == ""
+    assert overlays[2] == "Slow down here"
+    assert overlays[3] == ""
+    assert overlays[4] == "Save this spot"
+    assert "Escape" not in hook
+    assert len(hook.split()) >= 3
+    assert len(social) > 10
+    assert len(tags) >= 3
+
+
+def test_reconcile_rejects_taxonomy_overlays(isolated_settings) -> None:
+    clips = [
+        _clip(1, "dining", "cozy"),
+        _clip(2, "architecture", "serene"),
+        _clip(3, "spa", "relaxed"),
+    ]
+    audio = AudioBeatMap(
+        audio_hash="a" * 64,
+        filename="track.mp3",
+        duration_sec=20.0,
+        bpm=100.0,
+        beat_timestamps=[i * 0.6 for i in range(30)],
+        cut_timestamps=[2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0],
+        drop_timestamp=8.0,
+        energy_profile="medium",
+        mood="uplifting",
+        provider="offline_template",
+    )
+    draft = EDLDraft(
+        template_name="Weak Taxonomy Draft",
+        hook_caption="Escape",
+        social_post_caption="Luxury",
+        hashtags=["#Escape"],
+        segments=[
+            EDLSegmentDraft(
+                clip_hash=clips[0].clip_hash,
+                trim_start=0.0,
+                trim_end=2.5,
+                transition="cut",
+                overlay_text="Dining",
+                text_position="top",
+            ),
+            EDLSegmentDraft(
+                clip_hash=clips[1].clip_hash,
+                trim_start=0.0,
+                trim_end=2.5,
+                transition="cut",
+                overlay_text="Architecture",
+                text_position="top",
+            ),
+            EDLSegmentDraft(
+                clip_hash=clips[2].clip_hash,
+                trim_start=0.0,
+                trim_end=2.5,
+                transition="cut",
+                overlay_text="Spa",
+                text_position="top",
+            ),
+        ],
+    )
+    edl = reconcile_edl_draft(
+        draft,
+        clips=clips,
+        audio=audio,
+        vibe="POV: Hidden Luxury Escape",
+        target_duration=15,
+        provider="ollama",
+        model="qwen2.5:7b",
+        settings=isolated_settings,
+    )
+    overlays = [s.overlay_text.lower() for s in edl.segments]
+    for banned in ("dining", "architecture", "spa", "cozy", "serene"):
+        assert banned not in overlays
+    assert edl.segments[0].overlay_text
+    assert " " in edl.segments[0].overlay_text or ":" in edl.segments[0].overlay_text
+    assert len(edl.hook_caption.split()) >= 3

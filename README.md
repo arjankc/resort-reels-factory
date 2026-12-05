@@ -177,6 +177,36 @@ curl http://127.0.0.1:8000/api/jobs/<job_id>
 
 ---
 
+## Agent tooling (Antigravity / workspace skills)
+
+Workspace MCP and skills live under [`.agents/`](.agents/):
+
+| Piece | Purpose |
+|-------|---------|
+| [`.agents/mcp_config.json`](.agents/mcp_config.json) | FFmpeg Skill MCP (inspection-only) + Playwright MCP |
+| [`.agents/skills/`](.agents/skills/) | First-party creative/QA skills (`resort-*`, `reel-render-qa`, `ffmpeg-quality-check`) |
+| [`docs/integrations/`](docs/integrations/) | Integration plan, license register, PySceneDetect / OTIO / custom MCP designs |
+
+**Reload:** Restart Antigravity (or reload MCP servers) after changing `.agents/mcp_config.json` so new tools appear.
+
+FFmpeg MCP is launched via [`.agents/ffmpeg-mcp-launcher.js`](.agents/ffmpeg-mcp-launcher.js) so `FFMPEG_SKILL_ROOTS` resolves to absolute `data/` paths on Windows. Only `probe`, `check`, and `cropdetect` are listed. The app renderer (`backend/renderer.py`) remains authoritative — do not use external edit/render tools on originals.
+
+```powershell
+npx -y ffmpeg-skill@4.40.8 doctor --json
+node .agents/ffmpeg-mcp-launcher.js --list
+```
+
+Optional browser smoke (requires `@playwright/test`, backend `:8000`, Vite `:5173`):
+
+```powershell
+cd frontend
+npx playwright test -c playwright.smoke.config.ts
+```
+
+Artifacts stay under `data/test-artifacts/` (gitignored).
+
+---
+
 ## Testing
 
 ```powershell

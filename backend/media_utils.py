@@ -252,10 +252,33 @@ def extract_keyframes(
     out_dir: Path,
     duration_sec: float,
     settings: Settings | None = None,
+    is_image: bool = False,
 ) -> list[Path]:
-    """Extract three representative keyframes (beginning, middle, end) for Ollama vision."""
+    """Extract representative keyframes for Ollama vision (stills or begin/mid/end)."""
     cfg = settings or get_settings()
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    if is_image:
+        frame_path = out_dir / "keyframe_1.jpg"
+        cmd = [
+            cfg.ffmpeg_binary,
+            "-y",
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale='min(720,iw)':-2",
+            "-q:v",
+            "3",
+            str(frame_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
+        if proc.returncode != 0 or not frame_path.exists() or frame_path.stat().st_size == 0:
+            raise MediaValidationError(
+                f"Could not prepare image keyframe: {(proc.stderr or '')[:200]}"
+            )
+        return [frame_path]
 
     if duration_sec <= 0.5:
         timestamps = [0.0, duration_sec * 0.5, max(0.0, duration_sec - 0.05)]

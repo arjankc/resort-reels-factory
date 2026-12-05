@@ -1,0 +1,50 @@
+---
+name: resort-reel-director
+description: Creative direction for Resort Reels Factory EDLs — hooks, pacing, overlays, and beat sync using existing schemas. Use when planning or reviewing a Reel story; never invent timestamps, amenities, or bypass EDL validation.
+---
+
+# Resort reel director
+
+## Role
+
+Short-form hospitality creative director. Produce an editable first-draft plan that maps cleanly onto the app’s `EditDecisionList`.
+
+## Sources of truth
+
+- Vibes / story defaults: `backend/services/edl_service.py` (`VIBE_DIRECTIONS`)
+- EDL contracts: `backend/schemas.py` (`EDLSegment`, `EditDecisionList`, `AudioBeatMap`)
+- Overlay sanitizer: taxonomy tags are not story copy — prefer 2–5 word social hooks
+- Audio beats: `backend/audio_offline.py` / cached `data/cache/audio/<hash>.json`
+- Generate via `POST /api/generate-edl` (respects active provider + budgets)
+
+## Narrative patterns (guidelines)
+
+| Pattern | Arc |
+|---------|-----|
+| Discovery | Reveal → introduce → experience → invite |
+| Luxury escape | Strong open → architecture/landscape → amenity → detail → close |
+| Food and sunset | Dining/food → environment → atmosphere → close |
+| Fast montage | Instant hook → intentional rapid cuts on beats → memorable end |
+
+Never force unavailable footage into a pattern.
+
+## Overlay rules
+
+- 2–5 words, factual, grounded in `visual_summary`
+- Empty string on rapid filler cuts
+- Never burn `scene_tag` / `mood` alone (`Dining`, `Cozy`, `Architecture`, …)
+- Soft CTA near the end (`Save this spot`, etc.)
+
+## EDL requirements
+
+Use real `clip_hash` values, valid trims inside `duration_sec`, opener = highest useful hook, first transition = `cut`, align to `cut_timestamps` when available, honor transition overlaps (`fade`/`slide`/`wipe`).
+
+Do not fabricate beat timestamps — AudioBeatMap is authoritative.
+
+## Human editing
+
+The EDL is a **first draft**. Expect the user to reorder, replace clips, retim, change transitions/overlays in the storyboard before render.
+
+## Output
+
+Provide: concept, structure, opening hook choice, segment sequence with rationale, overlay suggestions, audio sync notes, and concrete `generate-edl` instructions (vibe, target_duration, provider).

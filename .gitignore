@@ -21,7 +21,16 @@ frontend/.vite/
 !.env.example
 
 # Local Data, Media, Cache, Outputs (never commit user assets or generated videos)
-
+data/uploads/
+data/outputs/
+data/jobs/
+data/cache/
+data/library/
+data/tool_sandbox/**
+!data/tool_sandbox/.gitkeep
+data/test-artifacts/
+data/brands/**
+!data/brands/.gitkeep
 
 # Logs & OS
 *.log

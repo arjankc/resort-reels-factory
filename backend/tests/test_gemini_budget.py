@@ -161,7 +161,11 @@ async def test_budget_warning_and_stop_threshold_blocks_gemini(tmp_path: Path) -
 
 
 def test_api_usage_endpoint_and_active_ollama(tmp_path: Path) -> None:
-    cfg = Settings(DATA_DIR=str(tmp_path / "data"), AI_PROVIDER="offline_template")
+    cfg = Settings(
+        DATA_DIR=str(tmp_path / "data"),
+        AI_PROVIDER="offline_template",
+        OLLAMA_BASE_URL="http://127.0.0.1:59999",  # unreachable — isolate from live Colab/local Ollama
+    )
     with TestClient(create_app(cfg)) as client:
         health = client.get("/api/health")
         assert health.status_code == 200

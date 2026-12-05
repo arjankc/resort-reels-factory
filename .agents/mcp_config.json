@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "ffmpeg-skill": {
+      "command": "node",
+      "args": [".agents/ffmpeg-mcp-launcher.js"],
+      "env": {
+        "FFMPEG_SKILL_MCP_TOOLS": "probe,check,cropdetect"
+      }
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@0.0.86", "--isolated"]
+    }
+  }
+}

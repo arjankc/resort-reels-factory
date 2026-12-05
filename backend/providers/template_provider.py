@@ -29,47 +29,13 @@ from backend.services.edl_service import (
     get_vibe_config,
 )
 
-BUILTIN_RECIPES: dict[str, dict] = {
-    "POV: Hidden Luxury Escape": {
-        "template_name": "Luxury Escape Seed Recipe",
-        "hook_caption": "POV: You found your quiet escape",
-        "social_caption": "Stepping away from the noise for golden light, calm spaces, and slow resort hours.",
-        "hashtags": ["#ResortEscape", "#LuxuryTravel", "#HiddenGem", "#HospitalityReels", "#TravelMoments"],
-        "overlays": ["POV: Hidden escape", "", "Slow down here", "", "Save this spot"],
-        "transitions": ["cut", "slide", "zoom_in", "wipe", "cut"],
-    },
-    "Fast Beat-Drop Montage": {
-        "template_name": "Fast Beat-Drop Montage Recipe",
-        "hook_caption": "Wait for the beat drop",
-        "social_caption": "Every frame synced to the rhythm. A quick look around the property from sunrise to dusk.",
-        "hashtags": ["#TravelMontage", "#BeatDrop", "#ResortVibes", "#ReelsEdit", "#WeekendEscape"],
-        "overlays": ["Wait for it", "", "Right on cue", "", "Weekend mode"],
-        "transitions": ["cut", "cut", "zoom_in", "wipe", "cut"],
-    },
-    "Cozy Slow Morning": {
-        "template_name": "Cozy Slow Morning Recipe",
-        "hook_caption": "Mornings like this",
-        "social_caption": "Unrushed mornings, soft light, and peaceful views before the day begins.",
-        "hashtags": ["#SlowMorning", "#CozyStay", "#MorningRoutine", "#ResortLife", "#PeacefulSpaces"],
-        "overlays": ["Slow mornings", "", "No rush today", "", "Stay awhile"],
-        "transitions": ["cut", "fade", "slide", "zoom_in", "fade"],
-    },
-    "Food and Sunset Highlights": {
-        "template_name": "Food & Sunset Highlights Recipe",
-        "hook_caption": "Golden hour & table views",
-        "social_caption": "From afternoon light to evening dining moments worth lingering over.",
-        "hashtags": ["#GoldenHour", "#ResortDining", "#SunsetViews", "#Hospitality", "#EveningVibes"],
-        "overlays": ["Golden hour", "", "Table views", "", "Until sunset"],
-        "transitions": ["cut", "wipe", "zoom_in", "slide", "cut"],
-    },
-    "Nature and Relaxation": {
-        "template_name": "Nature & Relaxation Recipe",
-        "hook_caption": "Breathe in the quiet",
-        "social_caption": "Surrounded by fresh air, calm water, and open skies.",
-        "hashtags": ["#NatureRetreat", "#WellnessTravel", "#Relaxation", "#ScenicStay", "#Unwind"],
-        "overlays": ["Breathe out", "", "Quiet air", "", "Reset here"],
-        "transitions": ["cut", "fade", "zoom_in", "slide", "fade"],
-    },
+# Offline transition patterns only; story copy lives in edl_service.VIBE_DIRECTIONS.
+BUILTIN_TRANSITIONS: dict[str, list[str]] = {
+    "POV: Hidden Luxury Escape": ["cut", "slide", "zoom_in", "wipe", "cut"],
+    "Fast Beat-Drop Montage": ["cut", "cut", "zoom_in", "wipe", "cut"],
+    "Cozy Slow Morning": ["cut", "fade", "slide", "zoom_in", "fade"],
+    "Food and Sunset Highlights": ["cut", "wipe", "zoom_in", "slide", "cut"],
+    "Nature and Relaxation": ["cut", "fade", "zoom_in", "slide", "fade"],
 }
 
 
@@ -203,7 +169,7 @@ class TemplateProvider(AIProvider):
         template_id: str | None = None,
     ) -> EditDecisionList:
         norm_vibe, vibe_cfg = get_vibe_config(vibe)
-        recipe = BUILTIN_RECIPES.get(norm_vibe, BUILTIN_RECIPES["POV: Hidden Luxury Escape"])
+        transitions = BUILTIN_TRANSITIONS.get(norm_vibe, BUILTIN_TRANSITIONS["POV: Hidden Luxury Escape"])
         preferred_scenes: list[str] = vibe_cfg["preferred_scenes"]
 
         source_template: EditDecisionList | None = None
@@ -215,9 +181,9 @@ class TemplateProvider(AIProvider):
                 source_template = saved_matches[0]
 
         desired_scenes: list[str | None] = []
-        template_transitions: list[TransitionType] = recipe["transitions"]
-        template_overlays: list[str] = recipe["overlays"]
-        template_name = recipe["template_name"]
+        template_transitions: list[TransitionType] = transitions  # type: ignore[assignment]
+        template_overlays: list[str] = list(vibe_cfg.get("overlays") or [])
+        template_name = str(vibe_cfg.get("template_name") or norm_vibe)
         extra_notes: list[str] = []
 
         if source_template is not None:
@@ -324,9 +290,9 @@ class TemplateProvider(AIProvider):
             target_vibe=norm_vibe,
             target_duration_sec=target_duration,
             total_duration_sec=calculate_edl_duration(segments),
-            hook_caption=recipe["hook_caption"],
-            social_post_caption=recipe["social_caption"],
-            hashtags=recipe["hashtags"],
+            hook_caption=str(vibe_cfg.get("hook_caption") or ""),
+            social_post_caption=str(vibe_cfg.get("social_caption") or ""),
+            hashtags=list(vibe_cfg.get("hashtags") or []),
             segments=segments,
             audio_hash=audio.audio_hash,
             audio_start_sec=start_sec,

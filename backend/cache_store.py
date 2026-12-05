@@ -10,6 +10,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -65,6 +66,7 @@ def atomic_write_text(dest: Path, content: str) -> None:
     """Write text atomically using a temporary file, fsync, and os.replace."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
+    last_exc: Exception | None = None
     try:
         with tempfile.NamedTemporaryFile(
             mode="w",
@@ -78,7 +80,16 @@ def atomic_write_text(dest: Path, content: str) -> None:
             tmp.write(content)
             tmp.flush()
             os.fsync(tmp.fileno())
-        os.replace(tmp_path, dest)
+        # Windows can briefly deny replace while AV/indexers hold the destination.
+        for attempt in range(8):
+            try:
+                os.replace(tmp_path, dest)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.05 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
     except Exception:
         if tmp_path is not None and tmp_path.exists():
             try:

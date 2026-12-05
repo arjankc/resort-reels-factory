@@ -286,12 +286,32 @@ class OllamaProvider(AIProvider):
         cuts_in_window = [round(c, 2) for c in audio.cut_timestamps if c <= target_duration + 0.5]
 
         prompt = (
-            f"Create a {target_duration}-second 9:16 resort reel Edit Decision List JSON.\n"
-            f"Vibe: {norm_vibe}\nGuidance: {vibe_cfg['guidance']}\n"
-            f"Audio: bpm={audio.bpm}, mood={audio.mood}, drop_timestamp={audio.drop_timestamp}, cuts={cuts_in_window}\n"
-            f"Clips:\n{json.dumps(clips_payload, indent=2)}\n\n"
-            "Use exact clip_hash values, keep trims inside clip duration_sec, open with high hook_score, "
-            "align cuts to audio cut timestamps, and write grounded copy without inventing unseen features."
+            f"You are an expert short-form hospitality editor making a VIRAL {target_duration}s 9:16 Reel.\n"
+            f"Selected Vibe: {norm_vibe}\n"
+            f"Creative Direction: {vibe_cfg['guidance']}\n"
+            f"Audio Track: bpm={audio.bpm}, mood={audio.mood}, drop_timestamp={audio.drop_timestamp}, "
+            f"candidate_cut_timestamps={cuts_in_window}\n\n"
+            f"Available Clips (use exact clip_hash values):\n{json.dumps(clips_payload, indent=2)}\n\n"
+            "scene_tag and mood are INTERNAL routing labels only — never copy them into overlay_text, "
+            "hook_caption, or social_post_caption.\n\n"
+            "Story structure (required):\n"
+            "A. HOOK (first 1.5-2.5s): highest hook_score clip, transition=cut, punchy overlay (2-5 words).\n"
+            "B. PROOF: 2-4 amenity/atmosphere beats aligned to cut timestamps; vary transitions.\n"
+            "C. DROP/PEAK: strongest emotional or scenic beat near drop_timestamp when available.\n"
+            "D. CTA close: short invitation overlay (e.g. 'SAVE THIS SPOT') — factual, no fake offers.\n\n"
+            "Constraints:\n"
+            f"1. Total duration ~{target_duration}s (overlap ~0.25s on fade; ~0.35s on slide/wipe).\n"
+            "2. Align segment lengths with candidate_cut_timestamps where available.\n"
+            "3. Respect each clip duration_sec: 0 <= trim_start < trim_end <= duration_sec; prefer best_segment window.\n"
+            "4. Never open with a low hook_score clip. No consecutive duplicate clip_hash if alternatives exist.\n"
+            "5. Stay factual to visual_summary; never invent amenities or dishes.\n"
+            "6. overlay_text: 2-5 word social/hospitality hooks grounded in visual_summary "
+            "(examples: 'POV: Hidden escape', 'Slow down here', 'Golden light', 'Save this spot'). "
+            "Empty string on rapid filler cuts. NEVER use scene_tag/mood words alone "
+            "(dining, cozy, architecture, spa, room, serene, etc.).\n"
+            "7. Transitions: cut | fade | zoom_in | slide | wipe — first segment MUST be cut.\n"
+            "8. hook_caption: scroll-stopping phrase (4+ words), not a single tag. "
+            "social_post_caption and hashtags: hospitality-native and factual.\n"
         )
 
         payload = {
