@@ -1,6 +1,9 @@
 import type { ClipAnalysisStatus, ClipItem, ClipManifest, EDLSegment } from '../types/api';
 
 export const FADE_TRANSITION_SEC = 0.25;
+export const SLIDE_WIPE_TRANSITION_SEC = 0.35;
+
+const OVERLAP_TRANSITIONS = new Set(['fade', 'slide', 'wipe']);
 
 export function deriveClipStatus(item: ClipItem): ClipAnalysisStatus {
   if (item.ui_status) return item.ui_status;
@@ -16,10 +19,12 @@ export function calculateEdlDuration(segments: EDLSegment[]): number {
   for (let idx = 0; idx < segments.length; idx++) {
     const seg = segments[idx];
     const segDur = Math.max(0, seg.trim_end - seg.trim_start);
-    if (idx > 0 && seg.transition === 'fade') {
+    if (idx > 0 && OVERLAP_TRANSITIONS.has(seg.transition)) {
       const prev = segments[idx - 1];
       const prevDur = Math.max(0, prev.trim_end - prev.trim_start);
-      const overlap = Math.min(FADE_TRANSITION_SEC, prevDur * 0.4, segDur * 0.4);
+      const nominal = seg.transition === 'fade' ? FADE_TRANSITION_SEC : SLIDE_WIPE_TRANSITION_SEC;
+      const ratio = seg.transition === 'fade' ? 0.4 : 0.45;
+      const overlap = Math.min(nominal, prevDur * ratio, segDur * ratio);
       total += segDur - overlap;
     } else {
       total += segDur;

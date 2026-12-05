@@ -10,8 +10,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ProviderId = Literal["gemini", "ollama", "offline_template"]
 MediaType = Literal["video", "image"]
 TextSafeZone = Literal["top", "center", "bottom"]
-TransitionType = Literal["cut", "fade", "zoom_in"]
+TransitionType = Literal["cut", "fade", "zoom_in", "slide", "wipe"]
 JobStatus = Literal["queued", "preparing", "rendering", "validating", "completed", "failed"]
+
+# Transitions that use xfade and shorten total duration by overlap
+OVERLAP_TRANSITIONS = frozenset({"fade", "slide", "wipe"})
+
+
+def is_overlap_transition(transition: str) -> bool:
+    """Return True when a transition consumes overlap time in the rendered timeline."""
+    return transition in OVERLAP_TRANSITIONS
 
 SUGGESTED_SCENE_TAGS = (
     "pool",
@@ -64,6 +72,18 @@ VIBE_PRESETS = (
 )
 
 FADE_TRANSITION_SEC = 0.25
+SLIDE_WIPE_TRANSITION_SEC = 0.35
+
+
+def overlap_duration_for_transition(
+    transition: str,
+    *,
+    fade_duration_sec: float = FADE_TRANSITION_SEC,
+) -> float:
+    """Nominal xfade duration used for timeline math."""
+    if transition in {"slide", "wipe"}:
+        return SLIDE_WIPE_TRANSITION_SEC
+    return fade_duration_sec
 
 
 def utc_now() -> datetime:
@@ -98,15 +118,17 @@ def calculate_edl_duration(
     segments: list[EDLSegment],
     fade_duration_sec: float = FADE_TRANSITION_SEC,
 ) -> float:
-    """Compute exact rendered video duration accounting for fade crossfade overlaps."""
+    """Compute exact rendered video duration accounting for xfade overlaps (fade/slide/wipe)."""
     if not segments:
         return 0.0
     total = 0.0
     for idx, seg in enumerate(segments):
         seg_dur = seg.trim_end - seg.trim_start
-        if idx > 0 and seg.transition == "fade":
+        if idx > 0 and is_overlap_transition(seg.transition):
             prev_dur = segments[idx - 1].trim_end - segments[idx - 1].trim_start
-            effective_overlap = min(fade_duration_sec, prev_dur * 0.4, seg_dur * 0.4)
+            nominal = overlap_duration_for_transition(seg.transition, fade_duration_sec=fade_duration_sec)
+            ratio = 0.45 if seg.transition in {"slide", "wipe"} else 0.4
+            effective_overlap = min(nominal, prev_dur * ratio, seg_dur * ratio)
             total += seg_dur - effective_overlap
         else:
             total += seg_dur

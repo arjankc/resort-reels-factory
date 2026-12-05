@@ -140,7 +140,10 @@ export function StoryboardEditor({
     for (let i = 0; i < edl.segments.length; i++) {
       const seg = edl.segments[i];
       const dur = Math.max(0.1, seg.trim_end - seg.trim_start);
-      const overlap = i > 0 && seg.transition === 'fade' ? Math.min(0.25, dur * 0.4) : 0;
+      const overlap =
+        i > 0 && (seg.transition === 'fade' || seg.transition === 'slide' || seg.transition === 'wipe')
+          ? Math.min(seg.transition === 'fade' ? 0.25 : 0.35, dur * (seg.transition === 'fade' ? 0.4 : 0.45))
+          : 0;
       const start = Math.max(0, cursor - overlap);
       const end = start + dur;
       segmentTimelineBlocks.push({ id: seg.segment_id, start, end, transition: seg.transition });
@@ -455,6 +458,8 @@ export function StoryboardEditor({
                             >
                               <option value="cut">Hard Cut</option>
                               <option value="fade">Crossfade (0.25s)</option>
+                              <option value="slide">Slide Left</option>
+                              <option value="wipe">Wipe Left</option>
                               <option value="zoom_in">Zoom In</option>
                             </select>
                           </div>

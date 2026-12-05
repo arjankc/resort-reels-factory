@@ -131,10 +131,11 @@ class GeminiProvider(AIProvider):
                         "Rules:\n"
                         "1. Describe ONLY what is visibly present.\n"
                         "2. Pick the closest scene_tag.\n"
-                        "3. Rate hook_score from 1 to 10.\n"
+                        "3. Rate hook_score 1-10 for OPENING power: faces/people, motion feel, contrast, "
+                        "wow scenery, food close-ups score higher; flat empty rooms score lower.\n"
                         f"4. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
-                        "with best_segment_end > best_segment_start.\n"
-                        "5. Pick text_safe_zone ('top', 'center', or 'bottom').\n"
+                        "with best_segment_end > best_segment_start (prefer a 1.5-3s punchiest crop).\n"
+                        "5. Pick text_safe_zone ('top', 'center', or 'bottom') with clean negative space.\n"
                     )
                 ]
                 
@@ -164,17 +165,19 @@ class GeminiProvider(AIProvider):
                     raise ProviderError("gemini", "Gemini rejected or failed to process the uploaded video", status_code=502)
 
                 prompt = (
-                    "Analyze this raw hospitality/resort B-roll video clip for short-form 9:16 video editing.\n"
+                    "Analyze this raw hospitality/resort B-roll video clip for short-form 9:16 Reels/TikTok editing.\n"
                     f"Clip duration is exactly {duration_sec:.2f} seconds.\n"
                     "Rules:\n"
                     "1. Describe ONLY what is visibly present. Never invent amenities, menu items, or locations "
                     "(e.g., do not call a pool an 'infinity pool' unless clearly visible).\n"
                     "2. Pick the closest scene_tag from the allowed enum.\n"
-                    "3. Rate hook_score from 1 (weak/static) to 10 (visually striking opening hook).\n"
+                    "3. Rate hook_score 1-10 for FIRST-FRAME retention power: motion, faces/people, strong "
+                    "contrast, unique angles, food close-ups, dramatic scenery = high; static empty rooms = low.\n"
                     f"4. Choose best_segment_start >= 0 and best_segment_end <= {duration_sec:.2f} "
-                    "with best_segment_end > best_segment_start.\n"
+                    "with best_segment_end > best_segment_start — pick the punchiest 1.5-3.5s window "
+                    "(not the whole clip unless it is already short).\n"
                     "5. Pick text_safe_zone ('top', 'center', or 'bottom') where overlay text stays legible "
-                    "over clean negative space.\n"
+                    "over clean negative space (avoid busy faces/skylines when possible).\n"
                 )
 
                 response = await asyncio.to_thread(
@@ -337,19 +340,30 @@ class GeminiProvider(AIProvider):
         cuts_in_window = [round(c, 2) for c in audio.cut_timestamps if c <= target_duration + 0.5]
 
         prompt = (
-            f"You are an expert short-form hospitality video editor creating a {target_duration}-second 9:16 Reel.\n"
+            f"You are an expert short-form hospitality editor making a VIRAL {target_duration}s 9:16 Reel "
+            f"(TikTok/Instagram Reels pacing).\n"
             f"Selected Vibe: {norm_vibe}\n"
             f"Creative Direction: {vibe_cfg['guidance']}\n"
             f"Audio Track: bpm={audio.bpm}, mood={audio.mood}, energy={audio.energy_profile}, "
             f"drop_timestamp={audio.drop_timestamp}, candidate_cut_timestamps={cuts_in_window}\n\n"
             f"Available Clips (use exact clip_hash values):\n{json.dumps(clips_payload, indent=2)}\n\n"
+            "Story structure (required):\n"
+            "A. HOOK (first 1.5-2.5s): absolute highest hook_score clip, transition=cut, punchy overlay (2-5 words).\n"
+            "B. PROOF: 2-4 amenity/atmosphere beats aligned to cut_timestamps; vary transitions.\n"
+            "C. DROP/PEAK: strongest emotional or scenic beat near drop_timestamp when available.\n"
+            "D. CTA close: short invitation overlay (e.g. 'SAVE THIS SPOT') — factual, no fake offers.\n\n"
             "Constraints:\n"
-            f"1. Total combined duration across segments MUST be ~{target_duration} seconds (accounting for 0.25s overlap on 'fade' transitions).\n"
+            f"1. Total duration ~{target_duration}s (overlap ~0.25s on fade; ~0.35s on slide/wipe).\n"
             "2. Align segment lengths with candidate_cut_timestamps where available.\n"
-            "3. Respect each clip's duration_sec: 0 <= trim_start < trim_end <= duration_sec.\n"
-            "4. Open with a high hook_score clip. Avoid repeating the same clip_hash consecutively if multiple clips exist.\n"
-            "5. Stay strictly factual to visual_summary in overlay_text and social_post_caption; never invent unseen amenities or dishes.\n"
-            "6. Keep overlay_text concise (2-6 words per card, empty string on fast filler cuts) and respect text_safe_zone.\n"
+            "3. Respect each clip's duration_sec: 0 <= trim_start < trim_end <= duration_sec; "
+            "prefer each clip's best_segment window.\n"
+            "4. Never open with a low hook_score clip. No consecutive duplicate clip_hash if alternatives exist.\n"
+            "5. Stay factual to visual_summary; never invent amenities or dishes.\n"
+            "6. overlay_text: 2-5 words, high-contrast social style; empty string on rapid filler cuts; "
+            "respect text_safe_zone / text_position.\n"
+            "7. Transitions: cut | fade | zoom_in | slide | wipe — first segment MUST be cut; "
+            "use zoom_in for punch-ins; slide/wipe for variety; avoid fade on every cut.\n"
+            "8. hook_caption / social_post_caption / hashtags: scroll-stopping, hospitality-native, factual.\n"
         )
 
         response = None

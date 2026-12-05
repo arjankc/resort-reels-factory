@@ -15,10 +15,11 @@ from backend.schemas import (
     ClipManifest,
     EDLSegment,
     EditDecisionList,
-    FADE_TRANSITION_SEC,
     MediaType,
     TransitionType,
     calculate_edl_duration,
+    is_overlap_transition,
+    overlap_duration_for_transition,
     utc_now,
 )
 from backend.services.edl_service import (
@@ -34,8 +35,8 @@ BUILTIN_RECIPES: dict[str, dict] = {
         "hook_caption": "POV: You found your quiet escape",
         "social_caption": "Stepping away from the noise for golden light, calm spaces, and slow resort hours.",
         "hashtags": ["#ResortEscape", "#LuxuryTravel", "#HiddenGem", "#HospitalityReels", "#TravelMoments"],
-        "overlays": ["POV: Hidden escape", "", "Slow down here", "", "Save for your next getaway"],
-        "transitions": ["cut", "fade", "zoom_in", "fade", "cut"],
+        "overlays": ["POV: Hidden escape", "", "Slow down here", "", "Save this spot"],
+        "transitions": ["cut", "slide", "zoom_in", "wipe", "cut"],
     },
     "Fast Beat-Drop Montage": {
         "template_name": "Fast Beat-Drop Montage Recipe",
@@ -43,7 +44,7 @@ BUILTIN_RECIPES: dict[str, dict] = {
         "social_caption": "Every frame synced to the rhythm. A quick look around the property from sunrise to dusk.",
         "hashtags": ["#TravelMontage", "#BeatDrop", "#ResortVibes", "#ReelsEdit", "#WeekendEscape"],
         "overlays": ["Wait for it", "", "Right on cue", "", "Weekend mode"],
-        "transitions": ["cut", "cut", "zoom_in", "cut", "cut"],
+        "transitions": ["cut", "cut", "zoom_in", "wipe", "cut"],
     },
     "Cozy Slow Morning": {
         "template_name": "Cozy Slow Morning Recipe",
@@ -51,23 +52,23 @@ BUILTIN_RECIPES: dict[str, dict] = {
         "social_caption": "Unrushed mornings, soft light, and peaceful views before the day begins.",
         "hashtags": ["#SlowMorning", "#CozyStay", "#MorningRoutine", "#ResortLife", "#PeacefulSpaces"],
         "overlays": ["Slow mornings", "", "No rush today", "", "Stay awhile"],
-        "transitions": ["cut", "fade", "fade", "zoom_in", "fade"],
+        "transitions": ["cut", "fade", "slide", "zoom_in", "fade"],
     },
     "Food and Sunset Highlights": {
         "template_name": "Food & Sunset Highlights Recipe",
         "hook_caption": "Golden hour & table views",
         "social_caption": "From afternoon light to evening dining moments worth lingering over.",
         "hashtags": ["#GoldenHour", "#ResortDining", "#SunsetViews", "#Hospitality", "#EveningVibes"],
-        "overlays": ["Golden hour", "", "Evening atmosphere", "", "Until sunset"],
-        "transitions": ["cut", "fade", "zoom_in", "fade", "cut"],
+        "overlays": ["Golden hour", "", "Table views", "", "Until sunset"],
+        "transitions": ["cut", "wipe", "zoom_in", "slide", "cut"],
     },
     "Nature and Relaxation": {
         "template_name": "Nature & Relaxation Recipe",
         "hook_caption": "Breathe in the quiet",
         "social_caption": "Surrounded by fresh air, calm water, and open skies.",
         "hashtags": ["#NatureRetreat", "#WellnessTravel", "#Relaxation", "#ScenicStay", "#Unwind"],
-        "overlays": ["Breathe out", "", "Quiet surroundings", "", "Reset here"],
-        "transitions": ["cut", "fade", "zoom_in", "fade", "fade"],
+        "overlays": ["Breathe out", "", "Quiet air", "", "Reset here"],
+        "transitions": ["cut", "fade", "zoom_in", "slide", "fade"],
     },
 }
 
@@ -259,11 +260,15 @@ class TemplateProvider(AIProvider):
             prev_end = boundary_end
 
             transition: TransitionType = template_transitions[idx % len(template_transitions)]
-            if idx == 0 and transition == "fade":
+            if idx == 0 and is_overlap_transition(transition):
                 transition = "cut"
 
-            # Account for incoming fade overlap so rendered duration matches target_duration
-            raw_dur = seg_dur + (FADE_TRANSITION_SEC if idx > 0 and transition == "fade" else 0.0)
+            # Account for incoming xfade overlap so rendered duration matches target_duration
+            raw_dur = seg_dur + (
+                overlap_duration_for_transition(transition)
+                if idx > 0 and is_overlap_transition(transition)
+                else 0.0
+            )
 
             desired_scene = desired_scenes[idx] if idx < len(desired_scenes) else None
 

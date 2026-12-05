@@ -11,10 +11,11 @@ from backend.schemas import (
     EDLDraft,
     EDLSegment,
     EditDecisionList,
-    FADE_TRANSITION_SEC,
     ProviderId,
     calculate_edl_duration,
+    is_overlap_transition,
     normalize_vibe,
+    overlap_duration_for_transition,
     utc_now,
 )
 
@@ -24,10 +25,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "medium_cinematic",
         "min_seg_sec": 2.0,
         "max_seg_sec": 4.5,
-        "default_transitions": ["cut", "fade", "zoom_in"],
+        "default_transitions": ["cut", "slide", "zoom_in", "wipe"],
         "guidance": (
-            "Aspirational and immersive hospitality reveal. Open with a strong scenic or architectural hook, "
-            "establish the resort atmosphere, gradually reveal spaces and details, and use clean, understated text."
+            "Aspirational and immersive hospitality reveal. Structure: HOOK (0-2s strongest visual) → "
+            "PROOF (spaces/amenities) → FEELING (sunset/detail) → soft CTA overlay. "
+            "Open hard-cut on the highest hook_score clip; mix slide/wipe sparingly; punchy 2-5 word overlays."
         ),
     },
     "Fast Beat-Drop Montage": {
@@ -35,10 +37,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "fast_montage",
         "min_seg_sec": 1.1,
         "max_seg_sec": 2.6,
-        "default_transitions": ["cut", "zoom_in", "cut"],
+        "default_transitions": ["cut", "zoom_in", "wipe", "cut"],
         "guidance": (
-            "High-energy fast pacing with short visual sequences. Place the highest hook-score clip first, "
-            "align frequent cuts to music beats, and place a striking visual shift right at the audio drop."
+            "High-energy viral montage. Structure: HOOK → rapid PROOF cuts on beats → DROP visual → CTA. "
+            "First 1.5s must be the highest hook_score clip with a 2-4 word ALL-CAPS style overlay. "
+            "Prefer hard cuts and zoom_in; use wipe at the drop; keep most overlays empty on filler cuts."
         ),
     },
     "Cozy Slow Morning": {
@@ -46,10 +49,10 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "slow_relaxed",
         "min_seg_sec": 2.8,
         "max_seg_sec": 5.2,
-        "default_transitions": ["fade", "zoom_in", "fade"],
+        "default_transitions": ["fade", "slide", "zoom_in"],
         "guidance": (
-            "Relaxed morning atmosphere with soft fade transitions, calm visual progression, and minimal text. "
-            "Prioritize room, coffee/food, nature, and peaceful scenery shots when available."
+            "Relaxed morning atmosphere with soft fades/slides, calm visual progression, and sparse text. "
+            "Still open with the strongest cozy hook (coffee/light/view); prioritize room, food, nature."
         ),
     },
     "Food and Sunset Highlights": {
@@ -57,10 +60,10 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "medium_warm",
         "min_seg_sec": 1.8,
         "max_seg_sec": 3.8,
-        "default_transitions": ["fade", "cut", "zoom_in"],
+        "default_transitions": ["cut", "wipe", "zoom_in", "slide"],
         "guidance": (
-            "Prioritize dining, food, bonfire, and sunset scenes to craft a warm evening hospitality story. "
-            "Use factual, inviting copy and never invent specific dishes or menu items not visible."
+            "Warm evening hospitality story: food close-ups → dining atmosphere → sunset/fire. "
+            "Open on the most appetizing or golden-hour hook; factual inviting overlays only; never invent dishes."
         ),
     },
     "Nature and Relaxation": {
@@ -68,10 +71,10 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "slow_relaxed",
         "min_seg_sec": 2.6,
         "max_seg_sec": 4.8,
-        "default_transitions": ["fade", "zoom_in", "fade"],
+        "default_transitions": ["fade", "slide", "zoom_in"],
         "guidance": (
-            "Restorative nature and wellness pacing. Favor serene landscapes, water, spa, and firelight clips "
-            "with gentle crossfades and uncluttered text placement."
+            "Restorative nature and wellness pacing. Favor serene landscapes, water, spa, and firelight. "
+            "Gentle fades/slides; uncluttered short overlays; still protect a strong opening landscape hook."
         ),
     },
 }
@@ -225,7 +228,11 @@ def reconcile_edl_draft(
             desired_duration=req_dur,
             preferred_start=seg_draft.trim_start,
         )
-        transition = "cut" if idx == 0 and seg_draft.transition == "fade" else seg_draft.transition
+        # Opening segment must hard-cut; later overlap transitions stay as drafted
+        if idx == 0 and is_overlap_transition(seg_draft.transition):
+            transition = "cut"
+        else:
+            transition = seg_draft.transition
         text_pos = seg_draft.text_position or clip.text_safe_zone
 
         segments.append(
@@ -241,6 +248,31 @@ def reconcile_edl_draft(
         )
         last_hash = clip.clip_hash
 
+    # Sacred first 1.5–2.5s: force highest hook_score clip as opener when available
+    if ranked_clips and segments:
+        best = ranked_clips[0]
+        if segments[0].clip_hash != best.clip_hash:
+            open_dur = min(2.5, max(1.4, segments[0].trim_end - segments[0].trim_start))
+            ts, te = clamp_segment_to_clip(
+                best,
+                desired_duration=open_dur,
+                preferred_start=best.best_segment_start,
+            )
+            opener_overlay = segments[0].overlay_text.strip()
+            if not opener_overlay:
+                opener_overlay = (draft.hook_caption or "").strip()[:48]
+            segments[0] = segments[0].model_copy(
+                update={
+                    "clip_hash": best.clip_hash,
+                    "trim_start": ts,
+                    "trim_end": te,
+                    "transition": "cut",
+                    "overlay_text": opener_overlay,
+                    "text_position": best.text_safe_zone,
+                }
+            )
+            last_hash = best.clip_hash
+
     # Reconcile total_duration_sec to closely match target_duration (within +-0.75s)
     current_total = calculate_edl_duration(segments)
     tolerance = 0.75
@@ -249,12 +281,16 @@ def reconcile_edl_draft(
         # Step 1: Adjust existing segment trims proportionally (respecting clip bounds)
         fade_overlap_total = sum(
             min(
-                FADE_TRANSITION_SEC,
-                (segments[i - 1].trim_end - segments[i - 1].trim_start) * 0.4,
-                (segments[i].trim_end - segments[i].trim_start) * 0.4,
+                overlap_duration_for_transition(segments[i].transition),
+                (segments[i - 1].trim_end - segments[i - 1].trim_start) * (
+                    0.45 if segments[i].transition in {"slide", "wipe"} else 0.4
+                ),
+                (segments[i].trim_end - segments[i].trim_start) * (
+                    0.45 if segments[i].transition in {"slide", "wipe"} else 0.4
+                ),
             )
             for i in range(1, len(segments))
-            if segments[i].transition == "fade"
+            if is_overlap_transition(segments[i].transition)
         )
         desired_sum = float(target_duration) + fade_overlap_total
         raw_sum = sum(s.trim_end - s.trim_start for s in segments)

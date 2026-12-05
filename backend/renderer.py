@@ -14,13 +14,22 @@ from typing import Callable
 from backend.cache_store import CacheStore, validate_safe_id
 from backend.config import Settings, get_settings
 from backend.media_utils import probe_video
-from backend.schemas import EditDecisionList, FADE_TRANSITION_SEC, calculate_edl_duration
+from backend.schemas import (
+    EditDecisionList,
+    FADE_TRANSITION_SEC,
+    calculate_edl_duration,
+    is_overlap_transition,
+    overlap_duration_for_transition,
+)
 from backend.services.edl_service import validate_edl_against_clips
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_FONT_CANDIDATES = (
-    # Windows
+    # Windows — Impact / Black first for short-form viral punch
+    r"C:\Windows\Fonts\impact.ttf",
+    r"C:\Windows\Fonts\ariblk.ttf",
+    r"C:\Windows\Fonts\seguisb.ttf",
     r"C:\Windows\Fonts\arialbd.ttf",
     r"C:\Windows\Fonts\segoeuib.ttf",
     r"C:\Windows\Fonts\calibrib.ttf",
@@ -30,9 +39,18 @@ DEFAULT_FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
     # macOS
+    "/System/Library/Fonts/Supplemental/Impact.ttf",
+    "/Library/Fonts/Impact.ttf",
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     "/Library/Fonts/Arial Bold.ttf",
 )
+
+# xfade names for overlap-style creative transitions
+XFADE_BY_TRANSITION = {
+    "fade": "fade",
+    "slide": "slideleft",
+    "wipe": "wipeleft",
+}
 
 
 class RenderError(RuntimeError):
@@ -114,11 +132,14 @@ def check_renderer_capabilities(settings: Settings | None = None) -> RendererCap
     )
 
 
-def wrap_overlay_text(text: str, max_chars_per_line: int = 22) -> str:
-    """Wrap UTF-8 overlay text cleanly in Python so drawtext never clips past margins."""
+def wrap_overlay_text(text: str, max_chars_per_line: int = 18) -> str:
+    """Wrap UTF-8 overlay text for viral 9:16 cards; short lines, ALL CAPS punch."""
     cleaned = text.strip()
     if not cleaned:
         return ""
+    # Short hospitality hooks read better in caps on vertical video
+    if len(cleaned) <= 48:
+        cleaned = cleaned.upper()
     wrapped_lines: list[str] = []
     for paragraph in cleaned.splitlines():
         para = paragraph.strip()
@@ -132,6 +153,19 @@ def wrap_overlay_text(text: str, max_chars_per_line: int = 22) -> str:
         )
         wrapped_lines.extend(lines or [para])
     return "\n".join(wrapped_lines)
+
+
+def _overlay_fontsize(wrapped: str) -> int:
+    """Scale overlay type for short punchy vs longer cards."""
+    lines = [ln for ln in wrapped.splitlines() if ln.strip()]
+    chars = sum(len(ln) for ln in lines)
+    if len(lines) <= 1 and chars <= 12:
+        return 96
+    if len(lines) <= 2 and chars <= 28:
+        return 84
+    if len(lines) <= 3:
+        return 72
+    return 64
 
 
 def escape_ffmpeg_filter_path(path: Path) -> str:
@@ -300,20 +334,20 @@ class ReelRenderer:
                         "setpts=PTS-STARTPTS",
                     ]
 
-                    # Gentle progressive zoom_in while preserving 1080x1920 framing
+                    # Stronger progressive zoom_in for viral punch-ins
                     if seg.transition == "zoom_in":
                         total_frames = max(1, int(round(seg_dur * out_fps)))
                         zoom_w = out_w * 2
                         zoom_h = out_h * 2
                         filters.append(f"scale={zoom_w}:{zoom_h}")
                         filters.append(
-                            f"zoompan=z='min(1.0+0.10*(on/{total_frames}),1.10)':d=1:"
+                            f"zoompan=z='min(1.0+0.18*(on/{total_frames}),1.18)':d=1:"
                             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                             f"s={out_w}x{out_h}:fps={out_fps}"
                         )
                         filters.append("setsar=1,format=yuv420p,setpts=PTS-STARTPTS")
 
-                # Text overlay using UTF-8 textfile
+                # Text overlay using UTF-8 textfile — thick outline (TikTok/Reels style)
                 wrapped = wrap_overlay_text(seg.overlay_text)
                 if wrapped:
                     if not caps.drawtext_available:
@@ -324,17 +358,20 @@ class ReelRenderer:
                         escaped_txt = escape_ffmpeg_filter_path(txt_path)
                         font_opt = f"fontfile='{escape_ffmpeg_filter_path(Path(caps.font_path))}':" if caps.font_path else ""
                         y_expr = _drawtext_y_expr(seg.text_position)
+                        fontsize = _overlay_fontsize(wrapped)
                         filters.append(
                             f"drawtext={font_opt}textfile='{escaped_txt}':reload=0:"
-                            f"fontsize=72:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=30:"
-                            f"shadowx=4:shadowy=4:shadowcolor=black@0.9:line_spacing=12:"
+                            f"fontsize={fontsize}:fontcolor=white:"
+                            f"borderw=10:bordercolor=black@0.95:"
+                            f"shadowx=3:shadowy=5:shadowcolor=black@0.75:line_spacing=14:"
+                            f"box=1:boxcolor=black@0.25:boxborderw=18:"
                             f"x=(w-text_w)/2:y={y_expr}"
                         )
 
                 filters.append("settb=AVTB")
                 filter_chains.append(f"[{idx}:v]" + ",".join(filters) + f"[v{idx}]")
 
-            # Chain segments with hard cuts or 0.25s crossfades
+            # Chain segments: hard cuts, zoom (already baked), or xfade (fade/slide/wipe)
             current_label = "[v0]"
             current_dur = seg_durations[0]
             for idx in range(1, len(edl.segments)):
@@ -342,12 +379,15 @@ class ReelRenderer:
                 seg_dur = seg_durations[idx]
                 prev_dur = seg_durations[idx - 1]
 
-                if seg.transition == "fade":
-                    overlap = min(FADE_TRANSITION_SEC, prev_dur * 0.4, seg_dur * 0.4)
+                xfade_name = XFADE_BY_TRANSITION.get(seg.transition)
+                if xfade_name and is_overlap_transition(seg.transition):
+                    nominal = overlap_duration_for_transition(seg.transition)
+                    ratio = 0.45 if seg.transition in {"slide", "wipe"} else 0.4
+                    overlap = min(nominal, prev_dur * ratio, seg_dur * ratio)
                     offset = max(0.05, round(current_dur - overlap, 4))
                     next_label = f"[xf{idx}]"
                     filter_chains.append(
-                        f"{current_label}[v{idx}]xfade=transition=fade:duration={overlap:.4f}:offset={offset:.4f}{next_label}"
+                        f"{current_label}[v{idx}]xfade=transition={xfade_name}:duration={overlap:.4f}:offset={offset:.4f}{next_label}"
                     )
                     current_label = next_label
                     current_dur = current_dur + seg_dur - overlap
