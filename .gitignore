@@ -26,6 +26,7 @@ data/outputs/
 data/jobs/
 data/cache/
 data/library/
+data/thumbnails/
 data/tool_sandbox/**
 !data/tool_sandbox/.gitkeep
 data/test-artifacts/
