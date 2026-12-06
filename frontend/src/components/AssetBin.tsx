@@ -22,6 +22,8 @@ interface AssetBinProps {
   uploadError: string | null;
   onUploadFiles: (files: File[]) => void;
   onToggleClip: (clipHash: string) => void;
+  onSelectAllClips: () => void;
+  onClearClipSelection: () => void;
   onInspectClip: (item: ClipItem) => void;
   onReanalyzeClip: (clipHash: string) => void;
   onOpenMediaLibrary: () => void;
@@ -43,6 +45,8 @@ export function AssetBin({
   uploadError,
   onUploadFiles,
   onToggleClip,
+  onSelectAllClips,
+  onClearClipSelection,
   onInspectClip,
   onReanalyzeClip,
   onOpenMediaLibrary,
@@ -57,6 +61,7 @@ export function AssetBin({
   };
 
   const selectedClips = clips.filter((c) => selectedHashes.has(c.manifest.clip_hash));
+  const allSelected = clips.length > 0 && selectedHashes.size >= clips.length;
 
   return (
     <section className="flex flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/60">
@@ -79,10 +84,30 @@ export function AssetBin({
       </div>
 
       <div className="border-b border-zinc-800/80 px-3 py-2">
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-2">
           <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
             Selected for reel ({selectedClips.length})
           </span>
+          {clips.length > 0 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onSelectAllClips}
+                disabled={allSelected}
+                className="rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-40"
+              >
+                Select all
+              </button>
+              <button
+                type="button"
+                onClick={onClearClipSelection}
+                disabled={selectedHashes.size === 0}
+                className="rounded px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-40"
+              >
+                Clear
+              </button>
+            </div>
+          )}
         </div>
         {selectedClips.length === 0 ? (
           <p className="rounded-lg border border-zinc-800/70 bg-zinc-950/50 px-3 py-2 text-center text-[11px] text-zinc-500">

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, Info, X, XCircle } from 'lucide-react';
 import type { GeminiUsageReport } from '../types/api';
 
@@ -9,14 +10,33 @@ interface UsageBudgetModalProps {
 }
 
 export function UsageBudgetModal({ open, usage, isLoading, onClose }: UsageBudgetModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const today = usage?.today;
   const budget = usage?.budget;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      onClick={onClose}
+      role="presentation"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Gemini API Usage & Local Budget Guard"
+        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">Gemini API Usage & Local Budget Guard</h3>

@@ -29,13 +29,41 @@ import type {
   SettingsResponse,
 } from '../types/api';
 
+function formatApiDetail(detail: unknown, fallback: string): string {
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && 'msg' in item) {
+          const loc = Array.isArray((item as { loc?: unknown }).loc)
+            ? (item as { loc: unknown[] }).loc.filter((p) => p !== 'body').join('.')
+            : '';
+          const msg = String((item as { msg: unknown }).msg);
+          return loc ? `${loc}: ${msg}` : msg;
+        }
+        return null;
+      })
+      .filter((m): m is string => Boolean(m));
+    if (msgs.length) return msgs.slice(0, 2).join('; ');
+  }
+  if (detail && typeof detail === 'object') {
+    try {
+      return JSON.stringify(detail);
+    } catch {
+      /* ignore */
+    }
+  }
+  return fallback;
+}
+
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
       const data = await res.json();
-      if (data && typeof data.detail === 'string') {
-        detail = data.detail;
+      if (data && 'detail' in data) {
+        detail = formatApiDetail(data.detail, detail);
       }
     } catch {
       const text = await res.text();

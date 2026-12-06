@@ -74,13 +74,13 @@ export function StudioApp() {
     enabled: usageOpen,
   });
 
-  // Hydrate initial workspace from persistent backend library if empty
+  // Hydrate initial workspace from persistent backend library if empty.
+  // Load clips into the bin but do not auto-select the entire library.
   useEffect(() => {
     const lib = libraryQuery.data;
     if (!lib) return;
     if (clips.length === 0 && lib.clips.length > 0) {
       setClips(lib.clips);
-      setSelectedClipHashes(new Set(lib.clips.map((c) => c.manifest.clip_hash)));
     }
     if (!activeAudio && lib.audio_tracks.length > 0) {
       setActiveAudio(lib.audio_tracks[0].beat_map);
@@ -108,6 +108,7 @@ export function StudioApp() {
     }
   }, [jobQuery.data?.status, queryClient]);
 
+  // TopNav shows Connecting… until health loads; avoid treating missing health as Unavailable.
   const activeProvider: ProviderId =
     settingsQuery.data?.active_provider ?? healthQuery.data?.active_provider ?? 'gemini';
 
@@ -351,6 +352,10 @@ export function StudioApp() {
               uploadError={clipUploadError}
               onUploadFiles={(files) => uploadClipsMutation.mutate(files)}
               onToggleClip={toggleClipSelection}
+              onSelectAllClips={() =>
+                setSelectedClipHashes(new Set(clips.map((c) => c.manifest.clip_hash)))
+              }
+              onClearClipSelection={() => setSelectedClipHashes(new Set())}
               onInspectClip={(item) => setInspectingClip(item)}
               onReanalyzeClip={(hash) => reanalyzeMutation.mutate(hash)}
               onOpenMediaLibrary={() => setActiveView('media-library')}

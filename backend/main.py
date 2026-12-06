@@ -379,6 +379,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         duration_ms = int((_time.monotonic() - t0) * 1000)
         live = tracker.peek_current()
+        done_msg = f"Edit plan ready ({edl.edl_id})"
+        if live is not None:
+            tok = live.total_tokens
+            if tok is None and (live.input_tokens is not None or live.output_tokens is not None):
+                tok = (live.input_tokens or 0) + (live.output_tokens or 0)
+            if tok is not None:
+                done_msg += f" · {tok} tokens"
+            if live.estimated_cost_usd is not None:
+                done_msg += f" · ~${live.estimated_cost_usd:.4f}"
         summary = AiCallSummary(
             provider=selected_provider,  # type: ignore[arg-type]
             model=(live.model if live else None) or model_hint,
@@ -388,7 +397,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             total_tokens=live.total_tokens if live else None,
             estimated_cost_usd=live.estimated_cost_usd if live else None,
             duration_ms=duration_ms,
-            message=(live.message if live and live.message else f"Edit plan ready ({edl.edl_id})"),
+            message=done_msg,
         )
         tracker.complete(operation_id=op_id, success=True, message=summary.message, summary=summary)
         return GenerateEDLResponse(edl=edl, ai_summary=summary)

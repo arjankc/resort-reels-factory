@@ -79,9 +79,19 @@ export function AudioWorkspace({
           <div className="space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-zinc-100" title={audio.filename}>
-                  {audio.filename}
-                </p>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <p className="truncate text-xs font-semibold text-zinc-100" title={audio.filename}>
+                    {audio.filename}
+                  </p>
+                  {/\.(mp4|mov|mkv|webm)$/i.test(audio.filename) && (
+                    <span
+                      className="shrink-0 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200"
+                      title="Video container used as a music bed"
+                    >
+                      Audio
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-zinc-400">
                   {audio.duration_sec.toFixed(1)}s · {audio.mood} ({audio.energy_profile})
                 </p>

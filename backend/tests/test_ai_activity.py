@@ -57,12 +57,15 @@ def test_tracker_start_update_complete_snapshot():
     assert finished is not None
     assert finished.status == "completed"
     assert finished.total_tokens == 1600
+    assert finished.message == summary.message
+    assert not finished.message.startswith("Analyzing")
     assert tracker.peek_current() is None
 
     snap = tracker.snapshot()
     assert snap["current"] is None
     assert len(snap["recent"]) == 1
     assert snap["recent"][0]["operation_id"] == op
+    assert snap["recent"][0]["message"] == summary.message
 
 
 def test_ai_activity_endpoint(tmp_path):

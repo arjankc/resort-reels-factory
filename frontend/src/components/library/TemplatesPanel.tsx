@@ -56,7 +56,9 @@ export function TemplatesPanel({ library, isLoading, onLoadTemplate, onGoToStudi
         </ul>
       )}
 
-      <p className="text-[11px] text-zinc-600">Vibe presets: {VIBE_PRESETS.slice(0, 3).join(', ')}…</p>
+      <p className="text-[11px] text-zinc-600">
+        Vibe presets: {VIBE_PRESETS.slice(0, 3).map((v) => v.label).join(', ')}…
+      </p>
 
       {(library?.outputs?.length ?? 0) > 0 && (
         <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">

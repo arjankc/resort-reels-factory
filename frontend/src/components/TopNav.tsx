@@ -55,14 +55,16 @@ export function TopNav({
   onChangeView,
   onOpenUsage,
 }: TopNavProps) {
+  const healthReady = Boolean(health);
   const effectiveProvider = asActiveProvider(activeProvider);
   const providerStatus = health?.providers?.[effectiveProvider];
   const isAvailable = providerStatus?.available ?? false;
   const usageToday = health?.gemini_usage_today;
   const budgetAlert = usageToday?.stop_reached || usageToday?.warning_active;
 
-  const statusLabel =
-    effectiveProvider === 'offline_template'
+  const statusLabel = !healthReady
+    ? 'Connecting…'
+    : effectiveProvider === 'offline_template'
       ? 'Offline Ready'
       : isAvailable
         ? effectiveProvider === 'ollama'
@@ -71,6 +73,14 @@ export function TopNav({
         : effectiveProvider === 'gemini' && usageToday?.stop_reached
           ? 'Budget Stop'
           : 'Unavailable';
+
+  const statusToneClass = !healthReady
+    ? 'bg-zinc-800 text-zinc-300'
+    : effectiveProvider === 'offline_template'
+      ? 'bg-zinc-800 text-zinc-200'
+      : isAvailable
+        ? 'bg-emerald-500/15 text-emerald-300'
+        : 'bg-rose-500/15 text-rose-300';
 
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md">
@@ -104,20 +114,28 @@ export function TopNav({
         </nav>
 
         <div className="hidden flex-wrap items-center gap-2 xl:flex">
-          <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
-            <Database className="h-3.5 w-3.5 text-emerald-400" />
-            <span className="font-medium text-zinc-100">{stats?.cached_clips ?? 0}</span>
-            <span className="text-zinc-400">Clips Cached</span>
-          </div>
-          <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
-            <span className="font-medium text-zinc-100">{stats?.cached_audio ?? 0}</span>
-            <span className="text-zinc-400">Audio Cached</span>
-          </div>
-          <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            <span className="font-medium text-zinc-100">{stats?.cache_hits ?? 0}</span>
-            <span className="text-zinc-400">Cache Hits</span>
-          </div>
+          {stats ? (
+            <>
+              <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
+                <Database className="h-3.5 w-3.5 text-emerald-400" />
+                <span className="font-medium text-zinc-100">{stats.cached_clips}</span>
+                <span className="text-zinc-400">Clips Cached</span>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
+                <span className="font-medium text-zinc-100">{stats.cached_audio}</span>
+                <span className="text-zinc-400">Audio Cached</span>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-300">
+                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                <span className="font-medium text-zinc-100">{stats.cache_hits}</span>
+                <span className="text-zinc-400">Cache Hits</span>
+              </div>
+            </>
+          ) : (
+            <div className="rounded-md border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-xs text-zinc-500">
+              Loading cache stats…
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -129,9 +147,9 @@ export function TopNav({
               id="provider-select"
               aria-label="Active AI Provider"
               value={effectiveProvider}
-              disabled={isSwitchingProvider}
+              disabled={isSwitchingProvider || !healthReady}
               onChange={(e) => onSwitchProvider(e.target.value as ProviderId)}
-              className="rounded bg-zinc-950 px-2 py-1 text-xs font-medium text-zinc-100 outline-none ring-1 ring-zinc-700 focus:ring-amber-500"
+              className="rounded bg-zinc-950 px-2 py-1 text-xs font-medium text-zinc-100 outline-none ring-1 ring-zinc-700 focus:ring-amber-500 disabled:opacity-60"
             >
               <option value="gemini">{PROVIDER_LABELS.gemini}</option>
               <option value="ollama">{PROVIDER_LABELS.ollama}</option>
@@ -139,16 +157,12 @@ export function TopNav({
             </select>
 
             <span
-              title={providerStatus?.message ?? 'Checking provider status...'}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${
-                effectiveProvider === 'offline_template'
-                  ? 'bg-zinc-800 text-zinc-200'
-                  : isAvailable
-                    ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-rose-500/15 text-rose-300'
-              }`}
+              title={providerStatus?.message ?? 'Checking provider status…'}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium ${statusToneClass}`}
             >
-              {effectiveProvider === 'offline_template' ? (
+              {!healthReady ? (
+                <Wifi className="h-3 w-3 animate-pulse" />
+              ) : effectiveProvider === 'offline_template' ? (
                 <WifiOff className="h-3 w-3" />
               ) : (
                 <Wifi className="h-3 w-3" />

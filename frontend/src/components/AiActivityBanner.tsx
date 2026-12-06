@@ -125,6 +125,12 @@ export function AiActivityBanner({ active = false, lastSummary = null, onDismiss
 
   const running = display.status === 'running';
   const failed = display.status === 'failed';
+  const completed = display.status === 'completed';
+  // Prefer mutation summary copy when it is a clearer completion line than mid-flight poll text
+  const bodyMessage =
+    completed && lastSummary?.message && /^(Generating|Analyzing)\b/i.test(display.message)
+      ? lastSummary.message
+      : display.message;
   const tone = failed
     ? 'border-rose-500/30 bg-rose-950/50 text-rose-100'
     : running
@@ -144,13 +150,14 @@ export function AiActivityBanner({ active = false, lastSummary = null, onDismiss
               )}
               <span>
                 {kindLabel(display.kind)}
+                {completed ? ' complete' : failed ? ' failed' : ''}
                 {display.asset_label ? ` · ${display.asset_label}` : ''}
               </span>
               <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide opacity-80">
                 {display.phase}
               </span>
             </div>
-            <p className="mt-0.5 truncate opacity-95">{display.message}</p>
+            <p className="mt-0.5 truncate opacity-95">{bodyMessage}</p>
             <p className="mt-0.5 font-mono text-xs opacity-70">{metaLine(display)}</p>
             {display.error && <p className="mt-1 text-xs text-rose-200">{display.error}</p>}
           </div>

@@ -382,7 +382,8 @@ describe('Resort Reels Factory Studio UI', () => {
     expect((await screen.findAllByText('sunset_dup.mp4')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('CACHE HIT').length).toBeGreaterThanOrEqual(2);
 
-    // Generate EDL
+    // Select hydrated + uploaded clips, then generate EDL
+    await user.click(screen.getByRole('button', { name: /^select all$/i }));
     await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
     expect(await screen.findByDisplayValue('POV: Hidden escape')).toBeInTheDocument();
 
@@ -420,6 +421,7 @@ describe('Resort Reels Factory Studio UI', () => {
 
     renderWithQuery();
     expect((await screen.findAllByText('pool_morning.mp4')).length).toBeGreaterThanOrEqual(1);
+    await user.click(screen.getByRole('button', { name: /^select all$/i }));
     await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
     expect(await screen.findByText(/Ollama server is not reachable/i)).toBeInTheDocument();
   });
