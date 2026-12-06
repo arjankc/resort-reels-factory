@@ -68,6 +68,17 @@ export function StudioApp() {
     queryFn: () => api.getLibrary(),
   });
 
+  const mediaAudioQuery = useQuery({
+    queryKey: ['library-assets', 'audio'],
+    queryFn: () =>
+      api.listLibraryAssets({
+        media_type: 'audio',
+        available: true,
+        limit: 200,
+        sort: 'filename',
+      }),
+  });
+
   const usageQuery = useQuery({
     queryKey: ['usage'],
     queryFn: api.getUsage,
@@ -204,6 +215,24 @@ export function StudioApp() {
       setActiveAudioUrl(res.asset_url);
       setAudioCacheHit(res.cache_hit);
       invalidateAll();
+      queryClient.invalidateQueries({ queryKey: ['library-assets', 'audio'] });
+    },
+    onError: (err: Error) => setAudioUploadError(err.message),
+  });
+
+  const selectMediaAudioMutation = useMutation({
+    mutationFn: (assetId: string) => api.addLibraryAssetToStudio(assetId),
+    onMutate: () => setAudioUploadError(null),
+    onSuccess: (res) => {
+      if (res.kind !== 'audio') {
+        setAudioUploadError('Selected library asset is not an audio track');
+        return;
+      }
+      setActiveAudio(res.beat_map);
+      setActiveAudioUrl(res.asset_url);
+      setAudioCacheHit(true);
+      invalidateAll();
+      queryClient.invalidateQueries({ queryKey: ['library-assets', 'audio'] });
     },
     onError: (err: Error) => setAudioUploadError(err.message),
   });
@@ -366,8 +395,17 @@ export function StudioApp() {
               audioUrl={activeAudioUrl}
               audioCacheHit={audioCacheHit}
               isUploading={uploadAudioMutation.isPending}
+              isSelectingTrack={selectMediaAudioMutation.isPending}
               uploadError={audioUploadError}
+              libraryTracks={libraryQuery.data?.audio_tracks ?? []}
+              mediaAudioAssets={mediaAudioQuery.data?.assets ?? []}
               onUploadAudio={(file) => uploadAudioMutation.mutate(file)}
+              onSelectLibraryTrack={(beatMap, assetUrl) => {
+                setActiveAudio(beatMap);
+                setActiveAudioUrl(assetUrl);
+                setAudioCacheHit(true);
+              }}
+              onSelectMediaAudio={(assetId) => selectMediaAudioMutation.mutate(assetId)}
             />
           </div>
 

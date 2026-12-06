@@ -250,6 +250,93 @@ def _contains_avoid_phrase(text: str, avoid_phrases: list[str]) -> bool:
     return any(phrase.lower() in lowered for phrase in avoid_phrases if phrase and phrase.strip())
 
 
+# Overlay words that claim a specific product/experience — must be grounded in the clip.
+_COFFEE_CLAIM_TOKENS = frozenset(
+    {"coffee", "sip", "cup", "espresso", "latte", "brew", "roastery", "mug", "pour"}
+)
+_FOOD_CLAIM_TOKENS = frozenset(
+    {"food", "dish", "plate", "lunch", "dinner", "meal", "bite", "appetite", "pizza", "taste"}
+)
+_FOOD_SCENE_TAGS = frozenset({"food", "dining"})
+_COFFEE_CLIP_CUES = frozenset(
+    {"coffee", "espresso", "latte", "cup", "mug", "brew", "roastery", "pour-over", "pour over"}
+)
+_FOOD_CLIP_CUES = frozenset(
+    {"pizza", "pasta", "burger", "salad", "dish", "plate", "meal", "food", "dining", "lunch", "dinner"}
+)
+
+
+def _clip_evidence_blob(clip: ClipManifest) -> str:
+    return " ".join(
+        [
+            clip.scene_tag or "",
+            clip.mood or "",
+            clip.visual_summary or "",
+            clip.filename or "",
+        ]
+    ).lower()
+
+
+def overlay_conflicts_with_clip(overlay: str, clip: ClipManifest | None) -> bool:
+    """True when on-screen copy names coffee/food that the frame does not support."""
+    if clip is None or not overlay.strip():
+        return False
+    text = _normalize_overlay_key(overlay)
+    if not text:
+        return False
+    blob = _clip_evidence_blob(clip)
+    tag = (clip.scene_tag or "").lower()
+    # "coffee outside" / "slow sip" claim a beverage the frame must support.
+    coffee_claim = any(tok in text for tok in _COFFEE_CLAIM_TOKENS)
+    food_claim = any(tok in text for tok in _FOOD_CLAIM_TOKENS)
+    coffee_evidence = any(cue in blob for cue in _COFFEE_CLIP_CUES)
+    food_evidence = tag in _FOOD_SCENE_TAGS or any(cue in blob for cue in _FOOD_CLIP_CUES)
+
+    # "Coffee outside" / "Slow sip" require beverage cues in the frame — not pizza-only dining.
+    if coffee_claim and not coffee_evidence:
+        return True
+    # Food-forward copy over pure nature / architecture with no dining cues.
+    if food_claim and not food_evidence and tag in {"nature", "mountain_view", "architecture", "spa", "sunset"}:
+        return True
+    return False
+
+
+def grounded_overlay_for_clip(
+    preferred: str,
+    clip: ClipManifest | None,
+    *,
+    phrase_pool: list[str],
+    allow_empty: bool = True,
+) -> str:
+    """Keep preferred overlay when it fits the clip; otherwise pick a fitting fallback or clear."""
+    candidate = (preferred or "").strip()
+    if candidate and not overlay_conflicts_with_clip(candidate, clip):
+        return candidate
+
+    for phrase in phrase_pool:
+        p = phrase.strip()
+        if not p:
+            continue
+        if clip is None or not overlay_conflicts_with_clip(p, clip):
+            return p
+
+    if clip is not None:
+        tag = (clip.scene_tag or "").lower()
+        blob = _clip_evidence_blob(clip)
+        if any(cue in blob for cue in _COFFEE_CLIP_CUES):
+            return "Coffee outside"
+        if tag in _FOOD_SCENE_TAGS or any(cue in blob for cue in _FOOD_CLIP_CUES):
+            return "Worth slowing down"
+        if tag in {"nature", "mountain_view", "sunset"}:
+            return "Among the trees"
+        if tag == "people":
+            return "Good company"
+
+    if allow_empty:
+        return ""
+    return candidate or "Take a break"
+
+
 def sanitize_story_copy(
     *,
     segments: list[EDLSegment],
@@ -266,6 +353,7 @@ def sanitize_story_copy(
     fallback_hook = str(vibe_cfg.get("hook_caption") or "POV: You found your quiet escape")
     fallback_social = str(vibe_cfg.get("social_caption") or social_post_caption)
     fallback_tags = list(vibe_cfg.get("hashtags") or hashtags)
+    clips_by_hash = {c.clip_hash: c for c in clips}
 
     phrase_pool = [p for p in recipe_overlays if p.strip()]
     phrase_idx = 0
@@ -288,6 +376,7 @@ def sanitize_story_copy(
     for idx, seg in enumerate(segments):
         overlay = seg.overlay_text.strip()
         recipe_slot = recipe_overlays[idx] if idx < len(recipe_overlays) else None
+        clip = clips_by_hash.get(seg.clip_hash)
 
         if idx == 0:
             # Opener must always carry a punchy story line.
@@ -306,6 +395,12 @@ def sanitize_story_copy(
                     overlay = hook_caption.strip()[:48]
                 else:
                     overlay = next_phrase()
+            overlay = grounded_overlay_for_clip(
+                overlay,
+                clip,
+                phrase_pool=phrase_pool,
+                allow_empty=False,
+            )
         elif recipe_slot == "":
             # Preserve sparse filler pattern from vibe recipe.
             overlay = ""
@@ -318,6 +413,12 @@ def sanitize_story_copy(
                 else:
                     # Alternate empty filler vs story phrase for slots beyond the recipe.
                     overlay = next_phrase() if idx % 2 == 0 else ""
+            overlay = grounded_overlay_for_clip(
+                overlay,
+                clip,
+                phrase_pool=phrase_pool,
+                allow_empty=True,
+            )
 
         sanitized.append(seg.model_copy(update={"overlay_text": overlay}))
 

@@ -27,6 +27,7 @@ from backend.services.edl_service import (
     build_beat_grid,
     check_vibe_scene_notes,
     clamp_segment_to_clip,
+    grounded_overlay_for_clip,
     resolve_creative_direction,
 )
 from backend.services.media_usage import usage_penalty
@@ -282,7 +283,13 @@ class TemplateProvider(AIProvider):
                 pref_start = min(chosen.duration_sec - raw_dur, (occurrence - 1) * (chosen.duration_sec / 3.0))
 
             trim_start, trim_end = clamp_segment_to_clip(chosen, raw_dur, preferred_start=pref_start)
-            overlay_text = template_overlays[idx] if idx < len(template_overlays) else ""
+            raw_overlay = template_overlays[idx] if idx < len(template_overlays) else ""
+            overlay_text = grounded_overlay_for_clip(
+                raw_overlay,
+                chosen,
+                phrase_pool=[p for p in template_overlays if p.strip()],
+                allow_empty=idx > 0,
+            )
 
             vfx: SegmentVfx = "none"
             if idx == drop_idx and vibe_cfg.get("pacing") == "fast_montage":

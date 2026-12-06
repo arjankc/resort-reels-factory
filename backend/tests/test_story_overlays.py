@@ -11,8 +11,10 @@ from backend.schemas import AudioBeatMap, ClipManifest, EDLDraft, EDLSegment, ED
 from backend.services.edl_service import (
     _taxonomy_forbidden_keys,
     get_vibe_config,
+    grounded_overlay_for_clip,
     is_weak_hook_caption,
     is_weak_overlay_text,
+    overlay_conflicts_with_clip,
     reconcile_edl_draft,
     sanitize_story_copy,
 )
@@ -46,6 +48,93 @@ def _clip(i: int, tag: str, mood: str) -> ClipManifest:
         analyzed=True,
         provider="ollama",
     )
+
+
+def test_coffee_overlay_conflicts_with_pizza_clip() -> None:
+    pizza = _clip(3, "food", "warm")
+    pizza = pizza.model_copy(
+        update={
+            "visual_summary": "Woman eating pizza at an outdoor terrace table with condiments.",
+            "filename": "pizza-terrace.mp4",
+        }
+    )
+    coffee = _clip(4, "dining", "cozy")
+    coffee = coffee.model_copy(
+        update={
+            "visual_summary": "Latte cup on a wooden outdoor table among the trees.",
+            "filename": "coffee-outside.mp4",
+        }
+    )
+    assert overlay_conflicts_with_clip("Coffee outside", pizza)
+    assert not overlay_conflicts_with_clip("Coffee outside", coffee)
+    assert grounded_overlay_for_clip(
+        "Coffee outside",
+        pizza,
+        phrase_pool=["Coffee outside", "Slow sip", "Among the trees"],
+        allow_empty=False,
+    ) == "Among the trees"
+    assert grounded_overlay_for_clip(
+        "Coffee outside",
+        pizza,
+        phrase_pool=["Coffee outside", "Slow sip"],
+        allow_empty=False,
+    ) == "Worth slowing down"
+
+
+def test_sanitize_grounds_coffee_copy_on_food_clip() -> None:
+    clips = [
+        _clip(1, "food", "warm").model_copy(
+            update={"visual_summary": "Close-up of pizza shared at an outdoor table."}
+        ),
+        _clip(2, "nature", "calm"),
+        _clip(3, "people", "warm"),
+    ]
+    vibe_cfg = {
+        "overlays": ["Coffee outside", "", "Slow sip", "", "Among the trees"],
+        "hook_caption": "Coffee tastes better outside",
+        "social_caption": "A quieter cup among the trees.",
+        "hashtags": ["#CoffeeOutside"],
+        "avoid_phrases": [],
+    }
+    segments = [
+        EDLSegment(
+            segment_id="seg_01",
+            clip_hash=clips[0].clip_hash,
+            trim_start=0.0,
+            trim_end=2.5,
+            transition="cut",
+            overlay_text="Coffee outside",
+            text_position="center",
+        ),
+        EDLSegment(
+            segment_id="seg_02",
+            clip_hash=clips[1].clip_hash,
+            trim_start=0.0,
+            trim_end=2.0,
+            transition="fade",
+            overlay_text="",
+            text_position="top",
+        ),
+        EDLSegment(
+            segment_id="seg_03",
+            clip_hash=clips[2].clip_hash,
+            trim_start=0.0,
+            trim_end=2.0,
+            transition="cut",
+            overlay_text="Slow sip",
+            text_position="center",
+        ),
+    ]
+    cleaned, _, _, _ = sanitize_story_copy(
+        segments=segments,
+        hook_caption="Coffee tastes better outside",
+        social_post_caption="A quieter cup among the trees.",
+        hashtags=["#CoffeeOutside"],
+        clips=clips,
+        vibe_cfg=vibe_cfg,
+    )
+    assert "coffee" not in cleaned[0].overlay_text.lower()
+    assert "sip" not in cleaned[2].overlay_text.lower()
 
 
 def test_taxonomy_overlays_are_weak() -> None:

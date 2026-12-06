@@ -95,7 +95,51 @@ export const VIBE_PRESETS = [
     label: 'Nature & Relaxation',
     subtitle: 'Serene landscapes, spa pacing, gentle fades',
   },
+  {
+    id: 'Friends Day Out',
+    label: 'Friends Day Out',
+    subtitle: 'Social energy, shared tables, lively cuts',
+  },
+  {
+    id: 'Golden Hour Close',
+    label: 'Golden Hour Close',
+    subtitle: 'Warm light, soft fades, evening invitation',
+  },
+  {
+    id: 'Weekend Reset',
+    label: 'Weekend Reset',
+    subtitle: 'Break-from-routine pacing, calm hospitality',
+  },
 ] as const;
+
+export type VibePresetOption = {
+  id: string;
+  label: string;
+  subtitle: string;
+};
+
+/** Seeded shuffle so Refresh is stable within a seed but changes across clicks. */
+export function pickVisibleVibes(
+  pool: readonly VibePresetOption[],
+  seed: number,
+  selectedId: string,
+  limit = 5,
+): VibePresetOption[] {
+  if (pool.length <= limit) return [...pool];
+  const arr = [...pool];
+  let s = seed >>> 0 || 1;
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  let visible = arr.slice(0, limit);
+  const selected = pool.find((p) => p.id === selectedId);
+  if (selected && !visible.some((v) => v.id === selected.id)) {
+    visible = [selected, ...visible.filter((v) => v.id !== selected.id)].slice(0, limit);
+  }
+  return visible;
+}
 
 export const SCENE_TAGS = [
   'pool',

@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   BookmarkPlus,
+  Dices,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   Wand2,
@@ -21,7 +23,13 @@ import type {
   TextSafeZone,
   TransitionType,
 } from '../types/api';
-import { VIBE_PRESETS, calculateEdlDuration, validateEdlSegments } from '../utils/edl';
+import {
+  VIBE_PRESETS,
+  calculateEdlDuration,
+  pickVisibleVibes,
+  validateEdlSegments,
+  type VibePresetOption,
+} from '../utils/edl';
 
 const OVERLAP_TRANSITIONS = new Set(['fade', 'fadeblack', 'slide', 'wipe', 'circleopen']);
 const SLIDE_LIKE_TRANSITIONS = new Set(['slide', 'wipe', 'circleopen']);
@@ -77,15 +85,35 @@ export function StoryboardEditor({
 }: StoryboardEditorProps) {
   const [saveName, setSaveName] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [storySeed, setStorySeed] = useState(() => Date.now() % 1_000_000);
 
   const activeBrand = availableBrands.find((b) => b.slug === brandId);
-  const vibeOptions = activeBrand?.campaigns?.length
-    ? activeBrand.campaigns.map((name) => ({
+  const vibePool = useMemo<VibePresetOption[]>(() => {
+    if (activeBrand?.campaigns?.length) {
+      return activeBrand.campaigns.map((name) => ({
         id: name,
         label: name.replace(/^Treebones:\s*/i, ''),
         subtitle: activeBrand.brand_line || activeBrand.resort_name,
-      }))
-    : [...VIBE_PRESETS];
+      }));
+    }
+    return VIBE_PRESETS.map((p) => ({ id: p.id, label: p.label, subtitle: p.subtitle }));
+  }, [activeBrand]);
+
+  const vibeOptions = useMemo(
+    () => pickVisibleVibes(vibePool, storySeed, vibe, 5),
+    [vibePool, storySeed, vibe],
+  );
+
+  const surpriseVibe = () => {
+    if (vibePool.length === 0) return;
+    const pick = vibePool[Math.floor(Math.random() * vibePool.length)];
+    onChangeVibe(pick.id);
+    setStorySeed((s) => s + 1 + Math.floor(Math.random() * 97));
+  };
+
+  const refreshStories = () => {
+    setStorySeed((s) => s + 1 + Math.floor(Math.random() * 97));
+  };
 
   const clipsByHash: Record<string, ClipManifest> = {};
   const thumbsByHash: Record<string, string | null> = {};
@@ -213,7 +241,37 @@ export function StoryboardEditor({
           </div>
         )}
 
-        {/* Vibe / campaign preset grid */}
+        {/* Campaign / vibe directions — show 5 at a time from the full pool */}
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-zinc-500">
+            {activeBrand
+              ? `${activeBrand.resort_name} campaigns`
+              : 'Creative directions'}{' '}
+            · showing {vibeOptions.length} of {vibePool.length}
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={surpriseVibe}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-100"
+              title="Pick a random campaign from the full pool"
+            >
+              <Dices className="h-3 w-3" />
+              Surprise me
+            </button>
+            {vibePool.length > 5 && (
+              <button
+                type="button"
+                onClick={refreshStories}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:border-zinc-500"
+                title="Show a different set of five"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Refresh 5
+              </button>
+            )}
+          </div>
+        </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {vibeOptions.map((preset) => {
             const active = vibe === preset.id;

@@ -262,6 +262,54 @@ describe('Resort Reels Factory Studio UI', () => {
           );
         }
 
+        if (url.startsWith('/api/library/assets')) {
+          return new Response(
+            JSON.stringify({
+              total: 1,
+              offset: 0,
+              limit: 200,
+              assets: [
+                {
+                  asset_id: AUDIO_HASH,
+                  media_type: 'audio',
+                  filename: 'tropical_pulse.mp3',
+                  relative_path: 'tropical_pulse.mp3',
+                  source_id: 'src1',
+                  sha256: AUDIO_HASH,
+                  file_size_bytes: 1024,
+                  created_at: '2026-12-05T06:00:00Z',
+                  modified_at: null,
+                  indexed_at: '2026-12-05T06:00:00Z',
+                  available: true,
+                  thumbnail_path: null,
+                  analysis_status: 'cached',
+                  user_tags: [],
+                  notes: '',
+                  is_favorite: false,
+                  locations: [],
+                  duration_sec: 15.0,
+                  width: null,
+                  height: null,
+                  aspect_ratio: null,
+                  fps: null,
+                  video_codec: null,
+                  audio_present: true,
+                  image_format: null,
+                  sample_rate: 44100,
+                  channels: 2,
+                  audio_codec: 'mp3',
+                  bpm: 118,
+                  mood: 'uplifting',
+                  thumbnail_url: '',
+                  preview_url: `/api/media/audio/${AUDIO_HASH}`,
+                  clip_manifest: null,
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+
         if (url === '/api/upload/clips') {
           return new Response(
             JSON.stringify({
