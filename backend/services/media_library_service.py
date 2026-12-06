@@ -297,6 +297,103 @@ class MediaLibraryService:
             atomic_write_model(self.asset_path(asset.asset_id), asset)
             return asset
 
+    def _path_under_allowed_roots(self, path: Path) -> bool:
+        resolved = path.resolve()
+        for root in self.settings.media_allowed_root_paths:
+            try:
+                resolved.relative_to(root.resolve())
+                return True
+            except ValueError:
+                continue
+        return False
+
+    def delete_asset(
+        self,
+        asset_id: str,
+        *,
+        delete_files: bool = False,
+    ) -> dict:
+        """
+        Remove an asset from the library index (and optionally delete source files).
+
+        Always: drop asset JSON, collection membership, library thumbnail under data/thumbnails.
+        Optional delete_files: unlink originals only when each path is under MEDIA_ALLOWED_ROOTS.
+        Does not delete analysis cache manifests (safe for other references).
+        """
+        validate_sha256(asset_id)
+        with self._lock:
+            asset = self.get_asset(asset_id)
+            if asset is None:
+                raise FileNotFoundError(f"Asset {asset_id} not found")
+
+            deleted_files: list[str] = []
+            file_errors: list[str] = []
+
+            if delete_files:
+                for loc in asset.locations:
+                    try:
+                        p = Path(loc.path).expanduser()
+                        if not p.is_absolute():
+                            p = (PROJECT_ROOT / p).resolve()
+                        else:
+                            p = p.resolve()
+                        if not self._path_under_allowed_roots(p):
+                            file_errors.append(f"Refused (outside allowlist): {p}")
+                            continue
+                        if p.is_file():
+                            p.unlink()
+                            deleted_files.append(str(p))
+                        elif not p.exists():
+                            deleted_files.append(str(p))  # already gone
+                    except OSError as exc:
+                        file_errors.append(f"{loc.path}: {exc}")
+
+            # Thumbnail under app data/
+            if asset.thumbnail_path:
+                thumb = Path(asset.thumbnail_path)
+                if not thumb.is_absolute():
+                    thumb = (self.settings.data_path / thumb).resolve()
+                try:
+                    thumbs_root = self.settings.thumbnails_dir.resolve()
+                    thumb.relative_to(thumbs_root)
+                    if thumb.is_file():
+                        thumb.unlink(missing_ok=True)
+                except (ValueError, OSError):
+                    pass
+
+            # Drop from collections
+            cols = self._load_collections()
+            changed = False
+            for cid, col in list(cols.items()):
+                if asset_id in col.asset_ids:
+                    cols[cid] = col.model_copy(
+                        update={
+                            "asset_ids": [a for a in col.asset_ids if a != asset_id],
+                            "updated_at": utc_now(),
+                        }
+                    )
+                    changed = True
+            if changed:
+                self._save_collections(cols)
+
+            # Remove asset record
+            record = self.asset_path(asset_id)
+            record.unlink(missing_ok=True)
+
+            # Clear reuse counters for this hash
+            try:
+                self.cache_store.reset_media_usage(clip_hashes=[asset_id])
+            except Exception:
+                logger.debug("Media usage reset skipped for %s", asset_id, exc_info=True)
+
+            return {
+                "asset_id": asset_id,
+                "removed_from_library": True,
+                "delete_files": delete_files,
+                "deleted_files": deleted_files,
+                "file_errors": file_errors,
+            }
+
     def list_assets(
         self,
         *,

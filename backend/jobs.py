@@ -146,6 +146,20 @@ class JobManager:
                 on_progress=on_progress,
             )
             probe = await asyncio.to_thread(probe_video, mp4_path, self.settings)
+            try:
+                from backend.export_pack import write_caption_sidecar
+
+                await asyncio.to_thread(write_caption_sidecar, edl, self.settings)
+            except Exception:
+                logger.warning("Failed to write caption sidecar for %s", edl.edl_id, exc_info=True)
+            try:
+                await asyncio.to_thread(
+                    self.cache_store.record_edl_media_usage,
+                    edl,
+                    event="render",
+                )
+            except Exception:
+                logger.warning("Failed to record media usage for %s", edl.edl_id, exc_info=True)
             self._update_job(
                 job_id,
                 status="completed",

@@ -5,21 +5,29 @@ import { AssetCard } from './AssetCard';
 interface AssetGridProps {
   items: MediaAssetListItem[];
   selectedIds: Set<string>;
+  analyzingAssetId?: string | null;
+  deletingAssetId?: string | null;
   isLoading: boolean;
   isError: boolean;
   errorMessage?: string;
   onToggleSelect: (assetId: string) => void;
   onOpenAsset: (assetId: string) => void;
+  onAnalyzeAsset?: (assetId: string) => void;
+  onDeleteAsset?: (assetId: string) => void;
 }
 
 export function AssetGrid({
   items,
   selectedIds,
+  analyzingAssetId = null,
+  deletingAssetId = null,
   isLoading,
   isError,
   errorMessage,
   onToggleSelect,
   onOpenAsset,
+  onAnalyzeAsset,
+  onDeleteAsset,
 }: AssetGridProps) {
   if (isLoading) {
     return (
@@ -60,8 +68,12 @@ export function AssetGrid({
           key={asset.asset_id}
           asset={asset}
           selected={selectedIds.has(asset.asset_id)}
+          isAnalyzing={analyzingAssetId === asset.asset_id}
+          isDeleting={deletingAssetId === asset.asset_id}
           onToggleSelect={() => onToggleSelect(asset.asset_id)}
           onOpen={() => onOpenAsset(asset.asset_id)}
+          onAnalyze={onAnalyzeAsset ? () => onAnalyzeAsset(asset.asset_id) : undefined}
+          onDelete={onDeleteAsset ? () => onDeleteAsset(asset.asset_id) : undefined}
         />
       ))}
     </div>

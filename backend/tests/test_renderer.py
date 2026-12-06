@@ -15,7 +15,14 @@ from backend.cache_store import CacheStore, compute_sha256_file
 from backend.config import Settings
 from backend.jobs import JobManager
 from backend.media_utils import probe_image, probe_video
-from backend.renderer import ReelRenderer, RenderError, check_renderer_capabilities, wrap_overlay_text
+from backend.renderer import (
+    XFADE_BY_TRANSITION,
+    ReelRenderer,
+    RenderError,
+    _segment_vfx_filters,
+    check_renderer_capabilities,
+    wrap_overlay_text,
+)
 from backend.schemas import ClipManifest, EDLSegment, EditDecisionList, calculate_edl_duration
 
 
@@ -448,3 +455,125 @@ def test_renderer_still_image_ken_burns_and_video(render_env) -> None:
     assert probe.codec_name.lower() == "h264"
     assert probe.has_audio is True
     assert abs(probe.duration_sec - expected_dur) <= 0.4
+
+
+def test_xfade_and_vfx_helpers() -> None:
+    assert XFADE_BY_TRANSITION["fadeblack"] == "fadeblack"
+    assert XFADE_BY_TRANSITION["circleopen"] == "circleopen"
+    assert "fade=t=in" in _segment_vfx_filters("flash")[0]
+    assert any("eq=" in f for f in _segment_vfx_filters("warm_grade"))
+    assert _segment_vfx_filters("none") == []
+
+
+def test_renderer_new_transitions_and_hit_vfx(render_env) -> None:
+    cfg, store = render_env
+    v1_src = _make_video(cfg.uploads_clips_dir / "nv1.mp4", width=720, height=1280, duration=3.0, color="teal")
+    h1 = compute_sha256_file(v1_src)
+    v1_final = cfg.uploads_clips_dir / f"{h1}.mp4"
+    v1_src.rename(v1_final)
+    store.upsert_clip_entry(h1, "nv1.mp4", str(v1_final.relative_to(cfg.data_path)))
+    store.save_clip_manifest(
+        ClipManifest(
+            clip_hash=h1,
+            filename="nv1.mp4",
+            duration_sec=3.0,
+            scene_tag="pool",
+            mood="bright",
+            camera_motion="static",
+            hook_score=8,
+            best_segment_start=0.0,
+            best_segment_end=2.5,
+            text_safe_zone="center",
+            visual_summary="Teal pool water.",
+            provider="offline_template",
+        )
+    )
+    v2_src = _make_video(cfg.uploads_clips_dir / "nv2.mp4", width=1080, height=1920, duration=3.0, color="orange")
+    h2 = compute_sha256_file(v2_src)
+    v2_final = cfg.uploads_clips_dir / f"{h2}.mp4"
+    v2_src.rename(v2_final)
+    store.upsert_clip_entry(h2, "nv2.mp4", str(v2_final.relative_to(cfg.data_path)))
+    store.save_clip_manifest(
+        ClipManifest(
+            clip_hash=h2,
+            filename="nv2.mp4",
+            duration_sec=3.0,
+            scene_tag="sunset",
+            mood="warm",
+            camera_motion="static",
+            hook_score=9,
+            best_segment_start=0.0,
+            best_segment_end=2.5,
+            text_safe_zone="bottom",
+            visual_summary="Warm sunset.",
+            provider="offline_template",
+        )
+    )
+    a_src = _make_wav(cfg.uploads_audio_dir / "nv_audio.wav", duration=8.0)
+    ah = compute_sha256_file(a_src)
+    a_final = cfg.uploads_audio_dir / f"{ah}.wav"
+    a_src.rename(a_final)
+    store.upsert_audio_entry(ah, "nv_audio.wav", str(a_final.relative_to(cfg.data_path)))
+
+    segments = [
+        EDLSegment(
+            segment_id="seg_01",
+            clip_hash=h1,
+            trim_start=0.0,
+            trim_end=2.2,
+            transition="cut",
+            vfx="none",
+            overlay_text="Hook",
+            text_position="top",
+        ),
+        EDLSegment(
+            segment_id="seg_02",
+            clip_hash=h2,
+            trim_start=0.0,
+            trim_end=2.2,
+            transition="fadeblack",
+            vfx="warm_grade",
+            overlay_text="Golden hour",
+            text_position="bottom",
+        ),
+        EDLSegment(
+            segment_id="seg_03",
+            clip_hash=h1,
+            trim_start=0.2,
+            trim_end=2.2,
+            transition="circleopen",
+            vfx="flash",
+            overlay_text="",
+            text_position="center",
+        ),
+        EDLSegment(
+            segment_id="seg_04",
+            clip_hash=h2,
+            trim_start=0.0,
+            trim_end=2.0,
+            transition="zoom_out",
+            vfx="none",
+            overlay_text="Save this",
+            text_position="bottom",
+        ),
+    ]
+    expected_dur = calculate_edl_duration(segments)
+    edl = EditDecisionList(
+        edl_id="edl_vfx_transitions",
+        template_name="VFX Transition Test",
+        target_vibe="Fast Beat-Drop Montage",
+        target_duration_sec=8,
+        total_duration_sec=expected_dur,
+        hook_caption="Wait for the beat",
+        social_post_caption="Beat-synced resort cuts.",
+        hashtags=["#resort"],
+        segments=segments,
+        audio_hash=ah,
+        provider="offline_template",
+    )
+
+    out_mp4 = ReelRenderer(settings=cfg, cache_store=store).render_edl(edl)
+    assert out_mp4.exists() and out_mp4.stat().st_size > 0
+    probe = probe_video(out_mp4, cfg)
+    assert probe.width == 1080 and probe.height == 1920
+    assert abs(probe.duration_sec - expected_dur) <= 0.5

@@ -16,6 +16,7 @@ from backend.schemas import (
     EDLSegment,
     EditDecisionList,
     MediaType,
+    SegmentVfx,
     TransitionType,
     calculate_edl_duration,
     is_overlap_transition,
@@ -28,14 +29,15 @@ from backend.services.edl_service import (
     clamp_segment_to_clip,
     resolve_creative_direction,
 )
+from backend.services.media_usage import usage_penalty
 
 # Offline transition patterns only; story copy lives in edl_service.VIBE_DIRECTIONS.
 BUILTIN_TRANSITIONS: dict[str, list[str]] = {
-    "POV: Hidden Luxury Escape": ["cut", "slide", "zoom_in", "wipe", "cut"],
-    "Fast Beat-Drop Montage": ["cut", "cut", "zoom_in", "wipe", "cut"],
-    "Cozy Slow Morning": ["cut", "fade", "slide", "zoom_in", "fade"],
-    "Food and Sunset Highlights": ["cut", "wipe", "zoom_in", "slide", "cut"],
-    "Nature and Relaxation": ["cut", "fade", "zoom_in", "slide", "fade"],
+    "POV: Hidden Luxury Escape": ["cut", "slide", "zoom_in", "circleopen", "wipe"],
+    "Fast Beat-Drop Montage": ["cut", "cut", "zoom_in", "wipe", "zoom_out"],
+    "Cozy Slow Morning": ["cut", "fade", "fadeblack", "slide", "zoom_in"],
+    "Food and Sunset Highlights": ["cut", "wipe", "zoom_in", "circleopen", "slide"],
+    "Nature and Relaxation": ["cut", "fade", "fadeblack", "zoom_out", "slide"],
 }
 
 
@@ -168,7 +170,10 @@ class TemplateProvider(AIProvider):
         audio_start_sec: float | None = None,
         template_id: str | None = None,
         brand_id: str | None = None,
+        avoid_clip_hashes: list[str] | None = None,
     ) -> EditDecisionList:
+        from backend.services.media_usage import timeline_avoid_penalty
+
         norm_vibe, vibe_cfg, _brand = resolve_creative_direction(
             vibe, brand_id=brand_id, settings=self.settings
         )
@@ -177,14 +182,12 @@ class TemplateProvider(AIProvider):
             list(vibe_cfg.get("default_transitions") or BUILTIN_TRANSITIONS["POV: Hidden Luxury Escape"]),
         )
         preferred_scenes: list[str] = list(vibe_cfg.get("preferred_scenes") or [])
+        avoid_set = {h for h in (avoid_clip_hashes or []) if h}
 
+        # Only seed from a template when the user explicitly selected one (no silent lock-in)
         source_template: EditDecisionList | None = None
         if template_id:
             source_template = self.cache_store.get_template(template_id)
-        else:
-            saved_matches = [t for t in self.cache_store.list_templates(vibe=norm_vibe) if t.is_saved_template]
-            if saved_matches:
-                source_template = saved_matches[0]
 
         desired_scenes: list[str | None] = []
         template_transitions: list[TransitionType] = transitions  # type: ignore[assignment]
@@ -204,6 +207,10 @@ class TemplateProvider(AIProvider):
                 extra_notes.append(
                     f"Remapped saved template '{source_template.template_name}' to currently available clips."
                 )
+        if avoid_set:
+            extra_notes.append(
+                f"Preferring unused / off-timeline clips (avoiding {len(avoid_set)} already on the storyboard)."
+            )
 
         start_sec = 0.0
         if audio_start_sec is not None:
@@ -219,6 +226,8 @@ class TemplateProvider(AIProvider):
 
         # Choose clips per boundary slot, maximizing scene diversity & avoiding adjacent repeats
         used_counts: dict[str, int] = {c.clip_hash: 0 for c in clips}
+        media_usage = self.cache_store.get_media_usage()
+        historical = {h: media_usage.clips.get(h) for h in used_counts}
         segments: list[EDLSegment] = []
         prev_hash: str | None = None
         prev_end = 0.0
@@ -247,10 +256,20 @@ class TemplateProvider(AIProvider):
             def rank_key(c: ClipManifest) -> tuple[float, int]:
                 base_score, hook = self._score_clip_for_vibe(c, preferred_scenes, desired_scene)
                 repeat_penalty = used_counts[c.clip_hash] * 8.0
+                history_penalty = usage_penalty(historical.get(c.clip_hash))
+                avoid_penalty = timeline_avoid_penalty(c.clip_hash, avoid_set)
                 adjacent_penalty = 50.0 if (len(clips) > 1 and c.clip_hash == prev_hash) else 0.0
                 # Put strongest hook clip first or right at the musical drop
                 hook_boost = float(hook) * 1.5 if (idx == 0 or idx == drop_idx) else 0.0
-                return (base_score + hook_boost - repeat_penalty - adjacent_penalty, hook)
+                return (
+                    base_score
+                    + hook_boost
+                    - repeat_penalty
+                    - adjacent_penalty
+                    - history_penalty
+                    - avoid_penalty,
+                    hook,
+                )
 
             chosen = max(clips, key=rank_key)
             used_counts[chosen.clip_hash] += 1
@@ -265,6 +284,17 @@ class TemplateProvider(AIProvider):
             trim_start, trim_end = clamp_segment_to_clip(chosen, raw_dur, preferred_start=pref_start)
             overlay_text = template_overlays[idx] if idx < len(template_overlays) else ""
 
+            vfx: SegmentVfx = "none"
+            if idx == drop_idx and vibe_cfg.get("pacing") == "fast_montage":
+                vfx = "flash"
+            elif idx > 0 and norm_vibe in {
+                "Cozy Slow Morning",
+                "Nature and Relaxation",
+                "Food and Sunset Highlights",
+                "POV: Hidden Luxury Escape",
+            } and idx % 2 == 1:
+                vfx = "warm_grade"
+
             segments.append(
                 EDLSegment(
                     segment_id=f"seg_{idx + 1:02d}",
@@ -272,6 +302,7 @@ class TemplateProvider(AIProvider):
                     trim_start=trim_start,
                     trim_end=trim_end,
                     transition=transition,
+                    vfx=vfx,
                     overlay_text=overlay_text,
                     text_position=chosen.text_safe_zone,
                 )

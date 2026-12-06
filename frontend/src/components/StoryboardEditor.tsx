@@ -17,10 +17,14 @@ import type {
   EDLSegment,
   EditDecisionList,
   ProviderId,
+  SegmentVfx,
   TextSafeZone,
   TransitionType,
 } from '../types/api';
 import { VIBE_PRESETS, calculateEdlDuration, validateEdlSegments } from '../utils/edl';
+
+const OVERLAP_TRANSITIONS = new Set(['fade', 'fadeblack', 'slide', 'wipe', 'circleopen']);
+const SLIDE_LIKE_TRANSITIONS = new Set(['slide', 'wipe', 'circleopen']);
 
 interface StoryboardEditorProps {
   clips: ClipItem[];
@@ -135,6 +139,7 @@ export function StoryboardEditor({
       trim_start: Number(trimStart.toFixed(2)),
       trim_end: Number(trimEnd.toFixed(2)),
       transition: 'cut',
+      vfx: 'none',
       overlay_text: '',
       text_position: source.text_safe_zone,
     };
@@ -157,8 +162,11 @@ export function StoryboardEditor({
       const seg = edl.segments[i];
       const dur = Math.max(0.1, seg.trim_end - seg.trim_start);
       const overlap =
-        i > 0 && (seg.transition === 'fade' || seg.transition === 'slide' || seg.transition === 'wipe')
-          ? Math.min(seg.transition === 'fade' ? 0.25 : 0.35, dur * (seg.transition === 'fade' ? 0.4 : 0.45))
+        i > 0 && OVERLAP_TRANSITIONS.has(seg.transition)
+          ? Math.min(
+              SLIDE_LIKE_TRANSITIONS.has(seg.transition) ? 0.35 : 0.25,
+              dur * (SLIDE_LIKE_TRANSITIONS.has(seg.transition) ? 0.45 : 0.4),
+            )
           : 0;
       const start = Math.max(0, cursor - overlap);
       const end = start + dur;
@@ -265,7 +273,7 @@ export function StoryboardEditor({
               onChange={(e) => onChangeTemplateId(e.target.value)}
               className="max-w-[180px] rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200"
             >
-              <option value="">Auto Template</option>
+              <option value="">Fresh plan (no template seed)</option>
               {templates.map((t) => (
                 <option key={t.edl_id} value={t.edl_id}>
                   {t.template_name}
@@ -281,9 +289,24 @@ export function StoryboardEditor({
             className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {isGenerating ? 'Directing Reel...' : 'Generate Edit Plan'}
+            {isGenerating
+              ? 'Directing Reel...'
+              : edl
+                ? 'Regenerate Edit Plan'
+                : 'Generate Edit Plan'}
           </button>
         </div>
+
+        <p className="mt-2 text-[11px] text-zinc-500">
+          Builds from {selectedHashes.size} selected storyboard clip
+          {selectedHashes.size === 1 ? '' : 's'}
+          {edl
+            ? ` · regenerating prefers media not already on this timeline (${
+                new Set(edl.segments.map((s) => s.clip_hash)).size
+              } to avoid)`
+            : ''}
+          . Select more Fresh clips in the left bin to widen the pool.
+        </p>
 
         {generateError && (
           <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
@@ -497,9 +520,27 @@ export function StoryboardEditor({
                             >
                               <option value="cut">Hard Cut</option>
                               <option value="fade">Crossfade (0.25s)</option>
+                              <option value="fadeblack">Fade Black</option>
                               <option value="slide">Slide Left</option>
                               <option value="wipe">Wipe Left</option>
+                              <option value="circleopen">Circle Open</option>
                               <option value="zoom_in">Zoom In</option>
+                              <option value="zoom_out">Zoom Out</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[10px] text-zinc-500">VFX</label>
+                            <select
+                              aria-label={`VFX segment ${idx + 1}`}
+                              value={seg.vfx ?? 'none'}
+                              onChange={(e) =>
+                                handlePatchSegment(idx, { vfx: e.target.value as SegmentVfx })
+                              }
+                              className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                            >
+                              <option value="none">None</option>
+                              <option value="flash">Flash Hit</option>
+                              <option value="warm_grade">Warm Grade</option>
                             </select>
                           </div>
                           <div>

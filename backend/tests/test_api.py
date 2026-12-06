@@ -151,8 +151,11 @@ def test_full_api_workflow_and_restart_persistence(tmp_path: Path) -> None:
             },
         )
         assert edl_res.status_code == 200, edl_res.text
-        edl = edl_res.json()
+        edl_payload = edl_res.json()
+        assert "edl" in edl_payload
+        edl = edl_payload["edl"]
         assert 14.0 <= edl["total_duration_sec"] <= 16.0
+        assert edl_payload.get("ai_summary") is not None
 
         edl["segments"][0]["overlay_text"] = "Morning by the pool"
         save_res = client.post("/api/templates/save", json={"edl": edl, "template_name": "Poolside Hero"})

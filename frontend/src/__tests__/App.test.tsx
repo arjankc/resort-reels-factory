@@ -280,7 +280,27 @@ describe('Resort Reels Factory Studio UI', () => {
         }
 
         if (url === '/api/generate-edl') {
-          return new Response(JSON.stringify(mockEdl), { status: 200 });
+          return new Response(
+            JSON.stringify({
+              edl: mockEdl,
+              ai_summary: {
+                provider: 'offline_template',
+                model: null,
+                kind: 'edl_generation',
+                input_tokens: null,
+                output_tokens: null,
+                total_tokens: null,
+                estimated_cost_usd: null,
+                duration_ms: 12,
+                message: 'Edit plan ready',
+              },
+            }),
+            { status: 200 },
+          );
+        }
+
+        if (url === '/api/ai-activity') {
+          return new Response(JSON.stringify({ current: null, recent: [] }), { status: 200 });
         }
 
         if (url === '/api/render') {

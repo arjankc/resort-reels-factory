@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api/client';
+import { AiActivityBanner } from './components/AiActivityBanner';
 import { AssetBin } from './components/AssetBin';
 import { AudioWorkspace } from './components/AudioWorkspace';
 import { ClipInspectorModal } from './components/ClipInspectorModal';
@@ -13,6 +14,7 @@ import { StoryboardEditor } from './components/StoryboardEditor';
 import { TopNav } from './components/TopNav';
 import { UsageBudgetModal } from './components/UsageBudgetModal';
 import type {
+  AiCallSummary,
   AppView,
   AudioBeatMap,
   ClipItem,
@@ -47,6 +49,8 @@ export function StudioApp() {
   const [audioUploadError, setAudioUploadError] = useState<string | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [lastAiSummary, setLastAiSummary] = useState<AiCallSummary | null>(null);
+  const [libraryAiBusy, setLibraryAiBusy] = useState(false);
 
   const healthQuery = useQuery({
     queryKey: ['health'],
@@ -121,7 +125,10 @@ export function StudioApp() {
 
   const uploadClipsMutation = useMutation({
     mutationFn: (files: File[]) => api.uploadClips(files),
-    onMutate: () => setClipUploadError(null),
+    onMutate: () => {
+      setClipUploadError(null);
+      setLastAiSummary(null);
+    },
     onSuccess: (res) => {
       setClips((prev) => {
         const byHash = new Map(prev.map((c) => [c.manifest.clip_hash, c]));
@@ -135,6 +142,8 @@ export function StudioApp() {
         for (const item of res.items) next.add(item.manifest.clip_hash);
         return next;
       });
+      const withSummary = [...res.items].reverse().find((i) => i.ai_summary);
+      if (withSummary?.ai_summary) setLastAiSummary(withSummary.ai_summary);
       invalidateAll();
     },
     onError: (err: Error) => setClipUploadError(err.message),
@@ -144,6 +153,7 @@ export function StudioApp() {
     mutationFn: (clipHash: string) => api.reanalyzeClip(clipHash),
     onMutate: (clipHash) => {
       setClipUploadError(null);
+      setLastAiSummary(null);
       setClips((prev) =>
         prev.map((c) => (c.manifest.clip_hash === clipHash ? { ...c, ui_status: 'ANALYZING' } : c)),
       );
@@ -155,6 +165,7 @@ export function StudioApp() {
       if (inspectingClip?.manifest.clip_hash === updated.manifest.clip_hash) {
         setInspectingClip(updated);
       }
+      if (updated.ai_summary) setLastAiSummary(updated.ai_summary);
       invalidateAll();
     },
     onError: (err: Error, clipHash) => {
@@ -212,6 +223,10 @@ export function StudioApp() {
   const generateEdlMutation = useMutation({
     mutationFn: () => {
       if (!activeAudio) throw new Error('Upload or select an audio track first');
+      // Prefer swapping away from clips already on the active storyboard when regenerating
+      const avoid = activeEdl
+        ? Array.from(new Set(activeEdl.segments.map((s) => s.clip_hash)))
+        : [];
       return api.generateEdl({
         clip_hashes: Array.from(selectedClipHashes),
         audio_hash: activeAudio.audio_hash,
@@ -220,14 +235,17 @@ export function StudioApp() {
         provider: providerOverride || undefined,
         template_id: selectedTemplateId || undefined,
         brand_id: brandId || null,
+        avoid_clip_hashes: avoid,
       });
     },
     onMutate: () => {
       setGenerateError(null);
+      setLastAiSummary(null);
       setActiveJobId(null);
     },
-    onSuccess: (edl) => {
-      setActiveEdl(edl);
+    onSuccess: (res) => {
+      setActiveEdl(res.edl);
+      if (res.ai_summary) setLastAiSummary(res.ai_summary);
       invalidateAll();
     },
     onError: (err: Error) => setGenerateError(err.message),
@@ -310,6 +328,17 @@ export function StudioApp() {
         onSwitchProvider={(provider) => switchProviderMutation.mutate(provider)}
         onChangeView={changeView}
         onOpenUsage={() => setUsageOpen(true)}
+      />
+
+      <AiActivityBanner
+        active={
+          generateEdlMutation.isPending ||
+          reanalyzeMutation.isPending ||
+          uploadClipsMutation.isPending ||
+          libraryAiBusy
+        }
+        lastSummary={lastAiSummary}
+        onDismissSummary={() => setLastAiSummary(null)}
       />
 
       {activeView === 'studio' && (
@@ -404,6 +433,10 @@ export function StudioApp() {
             setAudioCacheHit(true);
           }}
           onGoToStudio={() => setActiveView('studio')}
+          onAiBusyChange={setLibraryAiBusy}
+          onAiSummary={(summary) => {
+            if (summary) setLastAiSummary(summary);
+          }}
         />
       )}
 

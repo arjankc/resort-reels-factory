@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -20,12 +21,15 @@ from backend.providers import ProviderError, get_provider
 from backend.renderer import check_renderer_capabilities
 from backend.schemas import (
     AudioUploadResponse,
+    BatchDeleteAssetsRequest,
     BatchTagsRequest,
     ClipManifest,
     ClipUploadItem,
     EditDecisionList,
     GeminiUsageReport,
     GenerateEDLRequest,
+    GenerateEDLResponse,
+    KaraokeWord,
     LibraryScanJob,
     LibraryStats,
     ManualTagRequest,
@@ -37,6 +41,7 @@ from backend.schemas import (
     MediaSource,
     MediaSourceCreateRequest,
     MediaSourceUpdateRequest,
+    MediaUsageEntry,
     ProviderId,
     RenderJobRecord,
     SaveTemplateRequest,
@@ -294,8 +299,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # EDL Generation & Templates
     # ------------------------------------------------------------------
 
-    @app.post("/api/generate-edl", response_model=EditDecisionList)
+    @app.get("/api/ai-activity")
+    async def get_ai_activity():
+        """Live + recent AI operation feedback (phases, tokens, duration)."""
+        from backend.ai_activity import get_ai_activity_tracker
+
+        return get_ai_activity_tracker().snapshot()
+
+    @app.post("/api/generate-edl", response_model=GenerateEDLResponse)
     async def generate_edl(payload: GenerateEDLRequest):
+        import time as _time
+
+        from backend.ai_activity import get_ai_activity_tracker
+        from backend.schemas import AiCallSummary
+
         clips: list[ClipManifest] = []
         for clip_hash in payload.clip_hashes:
             try:
@@ -322,6 +339,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         selected_provider = payload.provider or state.settings.ai_provider
         provider = get_provider(selected_provider, settings=state.settings, cache_store=state.cache_store)
+        tracker = get_ai_activity_tracker()
+        model_hint = None
+        if selected_provider == "gemini":
+            model_hint = state.settings.gemini_model
+        elif selected_provider == "ollama":
+            model_hint = state.settings.ollama_text_model
+        op_id = tracker.start(
+            kind="edl_generation",
+            provider=selected_provider,  # type: ignore[arg-type]
+            model=model_hint,
+            message=f"Generating {payload.target_duration}s edit plan ({payload.vibe})…",
+            asset_label=payload.vibe,
+            asset_hashes=list(payload.clip_hashes),
+        )
+        t0 = _time.monotonic()
         try:
             edl = await provider.direct_reel(
                 clips=clips,
@@ -330,12 +362,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 target_duration=payload.target_duration,
                 template_id=payload.template_id,
                 brand_id=payload.brand_id,
+                avoid_clip_hashes=payload.avoid_clip_hashes,
             )
         except ProviderError as exc:
+            tracker.complete(operation_id=op_id, success=False, message=str(exc), error=str(exc))
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except Exception as exc:
+            tracker.complete(operation_id=op_id, success=False, message=str(exc), error=str(exc))
+            raise
 
         state.cache_store.save_template(edl)
-        return edl
+        try:
+            state.cache_store.record_edl_media_usage(edl, event="generate")
+        except Exception:
+            logger.warning("Failed to record planned media usage for %s", edl.edl_id, exc_info=True)
+
+        duration_ms = int((_time.monotonic() - t0) * 1000)
+        live = tracker.peek_current()
+        summary = AiCallSummary(
+            provider=selected_provider,  # type: ignore[arg-type]
+            model=(live.model if live else None) or model_hint,
+            kind="edl_generation",
+            input_tokens=live.input_tokens if live else None,
+            output_tokens=live.output_tokens if live else None,
+            total_tokens=live.total_tokens if live else None,
+            estimated_cost_usd=live.estimated_cost_usd if live else None,
+            duration_ms=duration_ms,
+            message=(live.message if live and live.message else f"Edit plan ready ({edl.edl_id})"),
+        )
+        tracker.complete(operation_id=op_id, success=True, message=summary.message, summary=summary)
+        return GenerateEDLResponse(edl=edl, ai_summary=summary)
 
     @app.post("/api/templates/save", response_model=EditDecisionList)
     async def save_template(payload: SaveTemplateRequest):
@@ -482,6 +538,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.delete("/api/library/assets/{asset_id}")
+    async def delete_library_asset(
+        asset_id: str,
+        delete_files: int = Query(default=0, ge=0, le=1),
+    ):
+        """Remove asset from the library index; optionally delete source files on disk."""
+        try:
+            validate_sha256(asset_id)
+            return state.media_library.delete_asset(asset_id, delete_files=bool(delete_files))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/library/assets/batch-delete")
+    async def batch_delete_library_assets(payload: BatchDeleteAssetsRequest):
+        results = []
+        errors = []
+        for asset_id in payload.asset_ids:
+            try:
+                validate_sha256(asset_id)
+                results.append(
+                    state.media_library.delete_asset(asset_id, delete_files=payload.delete_files)
+                )
+            except ValueError as exc:
+                errors.append({"asset_id": asset_id, "error": str(exc)})
+            except FileNotFoundError as exc:
+                errors.append({"asset_id": asset_id, "error": str(exc)})
+        return {"deleted": results, "errors": errors}
+
     @app.post("/api/library/assets/{asset_id}/analyze", response_model=ClipUploadItem)
     async def analyze_library_asset(asset_id: str, provider: ProviderId | None = Query(default=None)):
         try:
@@ -600,12 +686,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
             )
 
+        media_usage = state.cache_store.get_media_usage()
         return {
             "clips": [
                 {
                     "manifest": c.model_dump(mode="json"),
                     "asset_url": f"/api/media/clips/{c.clip_hash}",
                     "thumbnail_url": f"/api/media/thumbnails/{c.clip_hash}",
+                    "usage": media_usage.clips.get(c.clip_hash, MediaUsageEntry()).model_dump(mode="json"),
                 }
                 for c in clips
             ],
@@ -613,6 +701,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 {
                     "beat_map": a.model_dump(mode="json"),
                     "asset_url": f"/api/media/audio/{a.audio_hash}",
+                    "usage": media_usage.audio.get(a.audio_hash, MediaUsageEntry()).model_dump(mode="json"),
                 }
                 for a in audio_tracks
             ],
@@ -620,6 +709,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "outputs": outputs,
             "jobs": [j.model_dump(mode="json") for j in jobs[:20]],
             "stats": state.cache_store.summary_counts(),
+            "media_usage": media_usage.model_dump(mode="json"),
         }
 
     # ------------------------------------------------------------------
@@ -715,6 +805,133 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if download == 1:
             headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
         return FileResponse(path, media_type="video/mp4", headers=headers)
+
+    @app.get("/api/media/outputs/{edl_id}/caption.txt")
+    async def serve_caption_txt(edl_id: str):
+        try:
+            validate_safe_id(edl_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        from backend.export_pack import caption_txt_path, write_caption_sidecar
+
+        path = caption_txt_path(state.settings, edl_id)
+        if not path.is_file():
+            edl = state.cache_store.get_template(edl_id)
+            if edl is None:
+                raise HTTPException(status_code=404, detail="Caption file not found")
+            path = write_caption_sidecar(edl, state.settings)
+        return FileResponse(
+            path,
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{path.name}"'},
+        )
+
+    @app.get("/api/media/outputs/{edl_id}/export-pack")
+    async def download_export_pack(
+        edl_id: str,
+        silent: int = Query(default=1, ge=0, le=1),
+    ):
+        """Zip of MP4 + caption.txt + optional silent master for posting workflows."""
+        try:
+            validate_safe_id(edl_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        from backend.export_pack import ExportPackError, build_export_zip
+
+        try:
+            zip_path = build_export_zip(
+                edl_id,
+                settings=state.settings,
+                cache_store=state.cache_store,
+                include_silent=bool(silent),
+            )
+        except ExportPackError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return FileResponse(
+            zip_path,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{zip_path.name}"'},
+        )
+
+    class TranscribeCaptionsRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        audio_hash: str
+        language: str | None = "en"
+
+    class TranscribeCaptionsResponse(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        words: list[KaraokeWord]
+        whisper_available: bool
+        message: str = ""
+
+    @app.get("/api/media-usage")
+    async def get_media_usage():
+        return state.cache_store.get_media_usage().model_dump(mode="json")
+
+    class ResetMediaUsageRequest(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        clip_hashes: list[str] | None = None
+
+    @app.post("/api/media-usage/reset")
+    async def reset_media_usage(body: ResetMediaUsageRequest | None = None):
+        """Clear reuse counters (all clips, or only the listed hashes)."""
+        hashes = body.clip_hashes if body else None
+        if hashes:
+            for h in hashes:
+                try:
+                    validate_sha256(h)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return state.cache_store.reset_media_usage(clip_hashes=hashes).model_dump(mode="json")
+
+    @app.get("/api/captions/status")
+    async def captions_status():
+        from backend.services.caption_service import whisper_available
+
+        return {
+            "whisper_available": whisper_available(),
+            "note": (
+                "Install faster-whisper for VO transcription; "
+                "overlay-timed karaoke works without it."
+            ),
+        }
+
+    @app.post("/api/captions/transcribe", response_model=TranscribeCaptionsResponse)
+    async def transcribe_captions(body: TranscribeCaptionsRequest):
+        """Optional VO → karaoke words via faster-whisper (soft dependency)."""
+        try:
+            validate_sha256(body.audio_hash)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        from backend.services.caption_service import transcribe_audio_words, whisper_available
+
+        if not whisper_available():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "faster-whisper is not installed. "
+                    "pip install faster-whisper — or enable karaoke from overlays without Whisper."
+                ),
+            )
+        audio_path = state.cache_store.resolve_audio_file(body.audio_hash)
+        if audio_path is None:
+            raise HTTPException(status_code=404, detail="Audio track not found")
+        try:
+            words = await asyncio.to_thread(
+                transcribe_audio_words,
+                audio_path,
+                language=body.language,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.exception("Whisper transcription failed")
+            raise HTTPException(status_code=500, detail=f"Transcription failed: {exc}") from exc
+        return TranscribeCaptionsResponse(
+            words=words,
+            whisper_available=True,
+            message=f"Transcribed {len(words)} words",
+        )
 
     return app
 

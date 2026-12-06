@@ -20,10 +20,12 @@ from backend.schemas import (
     EDLSegment,
     EditDecisionList,
     ProviderId,
+    SegmentVfx,
     calculate_edl_duration,
     is_overlap_transition,
     normalize_vibe,
     overlap_duration_for_transition,
+    overlap_ratio_for_transition,
     utc_now,
 )
 
@@ -64,11 +66,12 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "medium_cinematic",
         "min_seg_sec": 2.0,
         "max_seg_sec": 4.5,
-        "default_transitions": ["cut", "slide", "zoom_in", "wipe"],
+        "default_transitions": ["cut", "slide", "zoom_in", "circleopen", "wipe"],
         "guidance": (
             "Aspirational and immersive hospitality reveal. Structure: HOOK (0-2s strongest visual) -> "
             "PROOF (spaces/amenities) -> FEELING (sunset/detail) -> soft CTA overlay. "
-            "Open hard-cut on the highest hook_score clip; mix slide/wipe sparingly; punchy 2-5 word overlays."
+            "Open hard-cut on the highest hook_score clip; mix slide/wipe/circleopen sparingly; "
+            "use warm_grade on amenity proof beats; punchy 2-5 word overlays."
         ),
         "template_name": "Luxury Escape Seed Recipe",
         "hook_caption": "POV: You found your quiet escape",
@@ -81,11 +84,12 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "fast_montage",
         "min_seg_sec": 1.1,
         "max_seg_sec": 2.6,
-        "default_transitions": ["cut", "zoom_in", "wipe", "cut"],
+        "default_transitions": ["cut", "zoom_in", "wipe", "zoom_out", "cut"],
         "guidance": (
             "High-energy viral montage. Structure: HOOK -> rapid PROOF cuts on beats -> DROP visual -> CTA. "
             "First 1.5s must be the highest hook_score clip with a 2-4 word ALL-CAPS style overlay. "
-            "Prefer hard cuts and zoom_in; use wipe at the drop; keep most overlays empty on filler cuts."
+            "Prefer hard cuts and zoom_in/zoom_out; wipe or circleopen at the drop; "
+            "set vfx=flash on the drop hit; keep most overlays empty on filler cuts."
         ),
         "template_name": "Fast Beat-Drop Montage Recipe",
         "hook_caption": "Wait for the beat drop",
@@ -98,10 +102,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "slow_relaxed",
         "min_seg_sec": 2.8,
         "max_seg_sec": 5.2,
-        "default_transitions": ["fade", "slide", "zoom_in"],
+        "default_transitions": ["fade", "fadeblack", "slide", "zoom_in"],
         "guidance": (
-            "Relaxed morning atmosphere with soft fades/slides, calm visual progression, and sparse text. "
-            "Still open with the strongest cozy hook (coffee/light/view); prioritize room, food, nature."
+            "Relaxed morning atmosphere with soft fades/fadeblack/slides, calm visual progression, and sparse text. "
+            "Still open with the strongest cozy hook (coffee/light/view); prioritize room, food, nature; "
+            "prefer vfx=warm_grade on lingering amenity shots."
         ),
         "template_name": "Cozy Slow Morning Recipe",
         "hook_caption": "Mornings like this",
@@ -114,10 +119,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "medium_warm",
         "min_seg_sec": 1.8,
         "max_seg_sec": 3.8,
-        "default_transitions": ["cut", "wipe", "zoom_in", "slide"],
+        "default_transitions": ["cut", "wipe", "zoom_in", "circleopen", "slide"],
         "guidance": (
             "Warm evening hospitality story: food close-ups -> dining atmosphere -> sunset/fire. "
-            "Open on the most appetizing or golden-hour hook; factual inviting overlays only; never invent dishes."
+            "Open on the most appetizing or golden-hour hook; factual inviting overlays only; never invent dishes; "
+            "use warm_grade on food/sunset beats and circleopen or fadeblack for peak golden hour."
         ),
         "template_name": "Food & Sunset Highlights Recipe",
         "hook_caption": "Golden hour & table views",
@@ -130,10 +136,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "slow_relaxed",
         "min_seg_sec": 2.6,
         "max_seg_sec": 4.8,
-        "default_transitions": ["fade", "slide", "zoom_in"],
+        "default_transitions": ["fade", "fadeblack", "slide", "zoom_out"],
         "guidance": (
             "Restorative nature and wellness pacing. Favor serene landscapes, water, spa, and firelight. "
-            "Gentle fades/slides; uncluttered short overlays; still protect a strong opening landscape hook."
+            "Gentle fades/fadeblack/slides and zoom_out reveals; uncluttered short overlays; "
+            "warm_grade on spa/nature proof; still protect a strong opening landscape hook."
         ),
         "template_name": "Nature & Relaxation Recipe",
         "hook_caption": "Breathe in the quiet",
@@ -439,6 +446,47 @@ def check_vibe_scene_notes(clips: list[ClipManifest], vibe: str) -> list[str]:
     return notes
 
 
+def _apply_default_hit_vfx(
+    segments: list[EDLSegment],
+    clips_by_hash: dict[str, ClipManifest],
+    vibe_cfg: dict,
+    audio: AudioBeatMap,
+) -> list[EDLSegment]:
+    """Sparse flash near the drop and warm_grade on amenity/proof beats when drafts omit VFX."""
+    if len(segments) < 2:
+        return segments
+
+    pacing = str(vibe_cfg.get("pacing") or "")
+    drop_idx: int | None = None
+    if audio.drop_timestamp is not None and pacing == "fast_montage":
+        # Approximate timeline midpoints to find the nearest segment to the drop.
+        t = 0.0
+        best_i = 1
+        best_dist = float("inf")
+        for i, seg in enumerate(segments):
+            mid = t + (seg.trim_end - seg.trim_start) / 2.0
+            dist = abs(mid - float(audio.drop_timestamp))
+            if i > 0 and dist < best_dist:
+                best_dist = dist
+                best_i = i
+            t += seg.trim_end - seg.trim_start
+        drop_idx = best_i
+
+    warm_scenes = {"food", "dining", "spa", "room_view", "sunset", "nature", "architecture", "pool"}
+    out: list[EDLSegment] = []
+    for i, seg in enumerate(segments):
+        vfx: SegmentVfx = "none"
+        if drop_idx is not None and i == drop_idx:
+            vfx = "flash"
+        elif i > 0 and i % 2 == 1:
+            clip = clips_by_hash.get(seg.clip_hash)
+            tag = (clip.scene_tag if clip else "").lower()
+            if tag in warm_scenes or pacing in {"slow_relaxed", "medium_warm", "medium_cinematic"}:
+                vfx = "warm_grade"
+        out.append(seg.model_copy(update={"vfx": vfx}))
+    return out
+
+
 def reconcile_edl_draft(
     draft: EDLDraft,
     *,
@@ -451,12 +499,26 @@ def reconcile_edl_draft(
     settings: Settings | None = None,
     extra_notes: list[str] | None = None,
     brand_id: str | None = None,
+    avoid_clip_hashes: list[str] | None = None,
 ) -> EditDecisionList:
     """Validate an AI-generated EDLDraft against real clip bounds, beats, and target duration."""
     cfg = settings or get_settings()
     norm_vibe, vibe_cfg, _brand = resolve_creative_direction(vibe, brand_id=brand_id, settings=cfg)
     clips_by_hash = {c.clip_hash: c for c in clips}
-    ranked_clips = sorted(clips, key=lambda c: c.hook_score, reverse=True)
+    from backend.cache_store import CacheStore
+    from backend.services.media_usage import sort_key_for_diversity
+
+    avoid_set = {h for h in (avoid_clip_hashes or []) if h}
+    usage_index = CacheStore(cfg).get_media_usage()
+    ranked_clips = sorted(
+        clips,
+        key=lambda c: sort_key_for_diversity(
+            c.hook_score,
+            usage_index.clips.get(c.clip_hash),
+            avoid=c.clip_hash in avoid_set,
+        ),
+        reverse=True,
+    )
 
     segments: list[EDLSegment] = []
     last_hash: str | None = None
@@ -483,6 +545,7 @@ def reconcile_edl_draft(
         else:
             transition = seg_draft.transition
         text_pos = seg_draft.text_position or clip.text_safe_zone
+        vfx: SegmentVfx = getattr(seg_draft, "vfx", None) or "none"
 
         segments.append(
             EDLSegment(
@@ -491,6 +554,7 @@ def reconcile_edl_draft(
                 trim_start=trim_start,
                 trim_end=trim_end,
                 transition=transition,
+                vfx=vfx,
                 overlay_text=seg_draft.overlay_text.strip(),
                 text_position=text_pos,
             )
@@ -531,12 +595,10 @@ def reconcile_edl_draft(
         fade_overlap_total = sum(
             min(
                 overlap_duration_for_transition(segments[i].transition),
-                (segments[i - 1].trim_end - segments[i - 1].trim_start) * (
-                    0.45 if segments[i].transition in {"slide", "wipe"} else 0.4
-                ),
-                (segments[i].trim_end - segments[i].trim_start) * (
-                    0.45 if segments[i].transition in {"slide", "wipe"} else 0.4
-                ),
+                (segments[i - 1].trim_end - segments[i - 1].trim_start)
+                * overlap_ratio_for_transition(segments[i].transition),
+                (segments[i].trim_end - segments[i].trim_start)
+                * overlap_ratio_for_transition(segments[i].transition),
             )
             for i in range(1, len(segments))
             if is_overlap_transition(segments[i].transition)
@@ -560,7 +622,12 @@ def reconcile_edl_draft(
         guard += 1
         needed = target_duration - current_total
         last_h = segments[-1].clip_hash if segments else None
-        candidate = next((c for c in ranked_clips if c.clip_hash != last_h), ranked_clips[0])
+        used_in_edl = {s.clip_hash for s in segments}
+        # Prefer unused-in-EDL and historically fresher clips when appending filler
+        candidate = next(
+            (c for c in ranked_clips if c.clip_hash != last_h and c.clip_hash not in used_in_edl),
+            next((c for c in ranked_clips if c.clip_hash != last_h), ranked_clips[0]),
+        )
         seg_dur = min(candidate.duration_sec, max(1.2, min(needed + (0.25 if len(segments) > 0 else 0.0), vibe_cfg["max_seg_sec"])))
         ts, te = clamp_segment_to_clip(candidate, seg_dur)
         segments.append(
@@ -570,11 +637,16 @@ def reconcile_edl_draft(
                 trim_start=ts,
                 trim_end=te,
                 transition="cut",
+                vfx="none",
                 overlay_text="",
                 text_position=candidate.text_safe_zone,
             )
         )
         current_total = calculate_edl_duration(segments)
+
+    # Sparse hit-VFX fill when the draft left everything at none
+    if segments and all((s.vfx or "none") == "none" for s in segments):
+        segments = _apply_default_hit_vfx(segments, clips_by_hash, vibe_cfg, audio)
 
     # Step 3: If still slightly over target_duration, trim the last segment(s) down cleanly
     while current_total > target_duration + tolerance and len(segments) > 1:

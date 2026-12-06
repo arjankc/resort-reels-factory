@@ -3,7 +3,8 @@ import type { ClipAnalysisStatus, ClipItem, ClipManifest, EDLSegment } from '../
 export const FADE_TRANSITION_SEC = 0.25;
 export const SLIDE_WIPE_TRANSITION_SEC = 0.35;
 
-const OVERLAP_TRANSITIONS = new Set(['fade', 'slide', 'wipe']);
+const OVERLAP_TRANSITIONS = new Set(['fade', 'fadeblack', 'slide', 'wipe', 'circleopen']);
+const SLIDE_LIKE_TRANSITIONS = new Set(['slide', 'wipe', 'circleopen']);
 
 export function deriveClipStatus(item: ClipItem): ClipAnalysisStatus {
   if (item.ui_status) return item.ui_status;
@@ -22,8 +23,9 @@ export function calculateEdlDuration(segments: EDLSegment[]): number {
     if (idx > 0 && OVERLAP_TRANSITIONS.has(seg.transition)) {
       const prev = segments[idx - 1];
       const prevDur = Math.max(0, prev.trim_end - prev.trim_start);
-      const nominal = seg.transition === 'fade' ? FADE_TRANSITION_SEC : SLIDE_WIPE_TRANSITION_SEC;
-      const ratio = seg.transition === 'fade' ? 0.4 : 0.45;
+      const slideLike = SLIDE_LIKE_TRANSITIONS.has(seg.transition);
+      const nominal = slideLike ? SLIDE_WIPE_TRANSITION_SEC : FADE_TRANSITION_SEC;
+      const ratio = slideLike ? 0.45 : 0.4;
       const overlap = Math.min(nominal, prevDur * ratio, segDur * ratio);
       total += segDur - overlap;
     } else {
@@ -87,6 +89,11 @@ export const VIBE_PRESETS = [
     id: 'Food and Sunset Highlights',
     label: 'Food & Sunset Highlights',
     subtitle: 'Dining, golden hour, warm hospitality copy',
+  },
+  {
+    id: 'Nature and Relaxation',
+    label: 'Nature & Relaxation',
+    subtitle: 'Serene landscapes, spa pacing, gentle fades',
   },
 ] as const;
 

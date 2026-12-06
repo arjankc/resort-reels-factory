@@ -1,11 +1,14 @@
 import type {
   AddToStudioResponse,
+  AiActivityFeed,
+  AiCallSummary,
   AudioUploadResponse,
   BatchTagsRequest,
   ClipItem,
   ClipManifest,
   EditDecisionList,
   GeminiUsageReport,
+  GenerateEDLResponse,
   HealthResponse,
   LibraryResponse,
   LibraryScanJob,
@@ -54,6 +57,10 @@ export const api = {
 
   async getUsage(): Promise<GeminiUsageReport> {
     return handleJson(await fetch('/api/usage'));
+  },
+
+  async getAiActivity(): Promise<AiActivityFeed> {
+    return handleJson(await fetch('/api/ai-activity'));
   },
 
   async switchProvider(provider: ProviderId): Promise<{ active_provider: ProviderId }> {
@@ -112,7 +119,8 @@ export const api = {
     provider?: ProviderId;
     template_id?: string;
     brand_id?: string | null;
-  }): Promise<EditDecisionList> {
+    avoid_clip_hashes?: string[];
+  }): Promise<GenerateEDLResponse> {
     return handleJson(
       await fetch('/api/generate-edl', {
         method: 'POST',
@@ -144,6 +152,38 @@ export const api = {
 
   async getJob(jobId: string): Promise<RenderJobRecord> {
     return handleJson(await fetch(`/api/jobs/${jobId}`));
+  },
+
+  exportPackUrl(edlId: string, silent = true): string {
+    return `/api/media/outputs/${edlId}/export-pack?silent=${silent ? 1 : 0}`;
+  },
+
+  async getMediaUsage() {
+    return handleJson(await fetch('/api/media-usage'));
+  },
+
+  async resetMediaUsage(clipHashes?: string[]) {
+    return handleJson(
+      await fetch('/api/media-usage/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clip_hashes: clipHashes ?? null }),
+      }),
+    );
+  },
+
+  async captionsStatus(): Promise<{ whisper_available: boolean; note: string }> {
+    return handleJson(await fetch('/api/captions/status'));
+  },
+
+  async transcribeCaptions(audioHash: string, language: string | null = 'en') {
+    return handleJson(
+      await fetch('/api/captions/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audio_hash: audioHash, language }),
+      }),
+    );
   },
 
   // Phase 11 media library
@@ -222,6 +262,33 @@ export const api = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+      }),
+    );
+  },
+
+  async deleteLibraryAsset(
+    assetId: string,
+    deleteFiles = false,
+  ): Promise<{
+    asset_id: string;
+    removed_from_library: boolean;
+    delete_files: boolean;
+    deleted_files: string[];
+    file_errors: string[];
+  }> {
+    return handleJson(
+      await fetch(`/api/library/assets/${assetId}?delete_files=${deleteFiles ? 1 : 0}`, {
+        method: 'DELETE',
+      }),
+    );
+  },
+
+  async batchDeleteLibraryAssets(assetIds: string[], deleteFiles = false) {
+    return handleJson(
+      await fetch('/api/library/assets/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asset_ids: assetIds, delete_files: deleteFiles }),
       }),
     );
   },

@@ -12,7 +12,9 @@ from google import genai
 from google.genai import types
 from pydantic import ValidationError
 
+from backend.ai_activity import get_ai_activity_tracker
 from backend.audio_offline import analyze_audio_offline
+from backend.brand_loader import format_brand_context
 from backend.cache_store import CacheStore
 from backend.config import Settings, get_settings
 from backend.providers.base import AIProvider, ProviderError, ProviderHealth
@@ -25,11 +27,17 @@ from backend.schemas import (
     MediaType,
     utc_now,
 )
-from backend.brand_loader import format_brand_context
 from backend.services.edl_service import reconcile_edl_draft, resolve_creative_direction
 from backend.services.usage_service import GeminiUsageService, extract_sdk_usage
 
 logger = logging.getLogger(__name__)
+
+
+def _activity(**kwargs) -> None:
+    try:
+        get_ai_activity_tracker().update(**kwargs)
+    except Exception:
+        logger.debug("AI activity update skipped", exc_info=True)
 
 
 def _state_name(file_obj: types.File) -> str:
@@ -120,6 +128,12 @@ class GeminiProvider(AIProvider):
         try:
             if media_type == "image":
                 import mimetypes
+                _activity(
+                    phase="vision",
+                    message=f"Sending image to Gemini ({self.settings.gemini_model})…",
+                    progress_pct=35,
+                    model=self.settings.gemini_model,
+                )
                 mime_type = mimetypes.guess_type(str(video_path))[0] or "image/jpeg"
                 with open(video_path, "rb") as f:
                     image_bytes = f.read()
@@ -155,7 +169,14 @@ class GeminiProvider(AIProvider):
                     ),
                 )
                 self.cache_store.record_usage(gemini_model_requests=1)
+                _activity(phase="vision", message="Gemini vision response received…", progress_pct=85)
             else:
+                _activity(
+                    phase="upload",
+                    message=f"Uploading video to Gemini Files API ({filename})…",
+                    progress_pct=20,
+                    model=self.settings.gemini_model,
+                )
                 uploaded = await asyncio.to_thread(client.files.upload, file=str(video_path))
                 self.cache_store.record_usage(gemini_file_uploads=1)
 
@@ -163,12 +184,22 @@ class GeminiProvider(AIProvider):
                 while _state_name(uploaded) in {"PROCESSING", "STATE_UNSPECIFIED"}:
                     if time.monotonic() > deadline:
                         raise ProviderError("gemini", "Timed out waiting for Gemini video processing", status_code=504)
+                    _activity(
+                        phase="processing",
+                        message="Waiting for Gemini to process the uploaded video…",
+                        progress_pct=45,
+                    )
                     await asyncio.sleep(1.5)
                     uploaded = await asyncio.to_thread(client.files.get, name=uploaded.name)
 
                 if _state_name(uploaded) == "FAILED":
                     raise ProviderError("gemini", "Gemini rejected or failed to process the uploaded video", status_code=502)
 
+                _activity(
+                    phase="vision",
+                    message=f"Running Gemini clip analysis ({self.settings.gemini_model})…",
+                    progress_pct=70,
+                )
                 prompt = (
                     "Analyze this raw hospitality/resort B-roll video clip for short-form 9:16 Reels/TikTok editing.\n"
                     f"Clip duration is exactly {duration_sec:.2f} seconds.\n"
@@ -208,7 +239,7 @@ class GeminiProvider(AIProvider):
                 draft = ClipAnalysisDraft.model_validate_json(raw_text)
 
             in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
-            self.usage_service.record_request(
+            rec = self.usage_service.record_request(
                 model=self.settings.gemini_model,
                 request_type="clip_analysis",
                 asset_hashes=[clip_hash],
@@ -217,6 +248,23 @@ class GeminiProvider(AIProvider):
                 output_tokens=out_tok,
                 total_tokens=tot_tok,
                 usage_metadata=meta,
+            )
+            tok_msg = (
+                f"Clip analysis done · {tot_tok or ((in_tok or 0) + (out_tok or 0))} tokens"
+                if (in_tok is not None or out_tok is not None or tot_tok is not None)
+                else "Clip analysis done"
+            )
+            if rec.estimated_cost_usd is not None:
+                tok_msg += f" · ~${rec.estimated_cost_usd:.4f}"
+            _activity(
+                phase="done",
+                message=tok_msg,
+                progress_pct=95,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                estimated_cost_usd=rec.estimated_cost_usd,
+                model=self.settings.gemini_model,
             )
 
         except ProviderError as exc:
@@ -327,8 +375,10 @@ class GeminiProvider(AIProvider):
         template_id: str | None = None,
         brand_id: str | None = None,
         audio_start_sec: float | None = None,
+        avoid_clip_hashes: list[str] | None = None,
     ) -> EditDecisionList:
         del audio_start_sec
+        del template_id
         self._enforce_budget()
         client = self._require_client()
         norm_vibe, vibe_cfg, brand = resolve_creative_direction(
@@ -336,7 +386,9 @@ class GeminiProvider(AIProvider):
         )
         brand_section = format_brand_context(brand)
         asset_hashes = [c.clip_hash for c in clips] + [audio.audio_hash]
+        avoid_set = {h for h in (avoid_clip_hashes or []) if h}
 
+        usage_index = self.cache_store.get_media_usage()
         clips_payload = [
             {
                 "clip_hash": c.clip_hash,
@@ -350,6 +402,13 @@ class GeminiProvider(AIProvider):
                 "best_segment_end": c.best_segment_end,
                 "text_safe_zone": c.text_safe_zone,
                 "visual_summary": c.visual_summary,
+                "times_rendered": usage_index.clips.get(c.clip_hash).times_rendered
+                if c.clip_hash in usage_index.clips
+                else 0,
+                "times_planned": usage_index.clips.get(c.clip_hash).times_planned
+                if c.clip_hash in usage_index.clips
+                else 0,
+                "on_current_timeline": c.clip_hash in avoid_set,
             }
             for c in clips
         ]
@@ -370,21 +429,33 @@ class GeminiProvider(AIProvider):
             "C. DROP/PEAK: strongest emotional or scenic beat near drop_timestamp when available.\n"
             "D. CTA close: short invitation overlay (e.g. 'SAVE THIS SPOT') — factual, no fake offers.\n\n"
             "Constraints:\n"
-            f"1. Total duration ~{target_duration}s (overlap ~0.25s on fade; ~0.35s on slide/wipe).\n"
+            f"1. Total duration ~{target_duration}s (overlap ~0.25s on fade/fadeblack; ~0.35s on slide/wipe/circleopen).\n"
             "2. Align segment lengths with candidate_cut_timestamps where available.\n"
             "3. Respect each clip's duration_sec: 0 <= trim_start < trim_end <= duration_sec; "
             "prefer each clip's best_segment window.\n"
-            "4. Never open with a low hook_score clip. No consecutive duplicate clip_hash if alternatives exist.\n"
+            "4. Never open with a low hook_score clip. No consecutive duplicate clip_hash if alternatives exist. "
+            "Prefer clips with lower times_rendered / times_planned when hook_score and scene fit are similar "
+            "(rotate inventory; do not reuse the same few clips every reel). "
+            "Strongly prefer clips where on_current_timeline is false — regenerate should swap in fresh media.\n"
             "5. Stay factual to visual_summary; never invent amenities or dishes.\n"
             "6. overlay_text: 2-5 words, high-contrast social style; empty string on rapid filler cuts; "
             "respect text_safe_zone / text_position.\n"
-            "7. Transitions: cut | fade | zoom_in | slide | wipe — first segment MUST be cut; "
-            "use zoom_in for punch-ins; slide/wipe for variety; avoid fade on every cut.\n"
-            "8. hook_caption / social_post_caption / hashtags: scroll-stopping, hospitality-native, factual.\n"
+            "7. Transitions: cut | fade | fadeblack | zoom_in | zoom_out | slide | wipe | circleopen — "
+            "first segment MUST be cut; zoom_in/zoom_out for punch; fadeblack/circleopen for peak/mood; "
+            "avoid fade on every cut.\n"
+            "8. vfx per segment: none | flash | warm_grade. flash sparingly on drop/hit hard cuts; "
+            "warm_grade on hospitality amenity/proof beats; default none.\n"
+            "9. hook_caption / social_post_caption / hashtags: scroll-stopping, hospitality-native, factual.\n"
         )
 
         response = None
         try:
+            _activity(
+                phase="edl",
+                message=f"Gemini directing {target_duration}s reel ({self.settings.gemini_model}, {len(clips)} clips)…",
+                progress_pct=40,
+                model=self.settings.gemini_model,
+            )
             response = await asyncio.to_thread(
                 client.models.generate_content,
                 model=self.settings.gemini_model,
@@ -402,7 +473,7 @@ class GeminiProvider(AIProvider):
                 draft = EDLDraft.model_validate_json(raw_text)
 
             in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
-            self.usage_service.record_request(
+            rec = self.usage_service.record_request(
                 model=self.settings.gemini_model,
                 request_type="edl_generation",
                 asset_hashes=asset_hashes,
@@ -411,6 +482,22 @@ class GeminiProvider(AIProvider):
                 output_tokens=out_tok,
                 total_tokens=tot_tok,
                 usage_metadata=meta,
+            )
+            tok_msg = (
+                f"EDL draft ready · {tot_tok or ((in_tok or 0) + (out_tok or 0))} tokens"
+                if (in_tok is not None or out_tok is not None or tot_tok is not None)
+                else "EDL draft ready · reconciling…"
+            )
+            if rec.estimated_cost_usd is not None:
+                tok_msg += f" · ~${rec.estimated_cost_usd:.4f}"
+            _activity(
+                phase="reconcile",
+                message=tok_msg,
+                progress_pct=85,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                total_tokens=tot_tok,
+                estimated_cost_usd=rec.estimated_cost_usd,
             )
         except ProviderError as exc:
             in_tok, out_tok, tot_tok, meta = extract_sdk_usage(response)
@@ -465,4 +552,5 @@ class GeminiProvider(AIProvider):
             model=self.settings.gemini_model,
             settings=self.settings,
             brand_id=brand_id,
+            avoid_clip_hashes=list(avoid_set),
         )

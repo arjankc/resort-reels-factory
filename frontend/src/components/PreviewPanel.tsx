@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ClipboardCheck,
   Copy,
   Download,
   Film,
   Loader2,
+  Package,
   Pause,
   Play,
   RotateCcw,
   Smartphone,
 } from 'lucide-react';
-import type { ClipItem, EditDecisionList, RenderJobRecord } from '../types/api';
+import type { ClipItem, EditDecisionList, RenderJobRecord, TextSafeZone } from '../types/api';
 import { validateEdlSegments } from '../utils/edl';
 
 interface PreviewPanelProps {
@@ -23,6 +25,28 @@ interface PreviewPanelProps {
   renderingAvailable: boolean;
   onStartRender: () => void;
   onUpdateEdl: (next: EditDecisionList) => void;
+}
+
+const PRE_POST_CHECKS = [
+  'Mute-read overlays: watch once with sound off',
+  'Safe margins: text sits in mid-band, not under IG/TikTok chrome',
+  'First 2.5s hook lands hard (strongest visual + short text)',
+  'No invented amenities, awards, or offers in copy',
+  'Loudness feels even (no clipping / buried bed)',
+  'Caption + hashtags ready in export pack',
+] as const;
+
+function overlayPositionClass(position: TextSafeZone): string {
+  if (position === 'top') return 'top-[12%]';
+  if (position === 'bottom') return 'top-[70%] -translate-y-1/2';
+  return 'top-1/2 -translate-y-1/2';
+}
+
+function cropObjectPosition(position: TextSafeZone): string {
+  // Mirror renderer subject bias: text-safe top ⇒ subject lower in frame
+  if (position === 'top') return '50% 72%';
+  if (position === 'bottom') return '50% 22%';
+  return '50% 50%';
 }
 
 export function PreviewPanel({
@@ -39,6 +63,7 @@ export function PreviewPanel({
   const [activeSegIdx, setActiveSegIdx] = useState(0);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [checklistDone, setChecklistDone] = useState<Record<number, boolean>>({});
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
@@ -65,13 +90,15 @@ export function PreviewPanel({
     isStartingRender ||
     (renderJob !== null && ['queued', 'preparing', 'rendering', 'validating'].includes(renderJob.status));
 
-  // Reset storyboard preview index when EDL changes
   useEffect(() => {
     setActiveSegIdx(0);
     setIsPlayingPreview(false);
   }, [edl?.edl_id]);
 
-  // Step through storyboard segments in Storyboard Preview mode
+  useEffect(() => {
+    setChecklistDone({});
+  }, [renderJob?.job_id, renderJob?.status]);
+
   useEffect(() => {
     if (!isPlayingPreview || !edl || edl.segments.length === 0 || isCompletedRender) return;
     const seg = edl.segments[activeSegIdx] ?? edl.segments[0];
@@ -116,7 +143,6 @@ export function PreviewPanel({
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      // Fallback for non-HTTPS or test environments without clipboard permissions
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
     }
@@ -124,6 +150,18 @@ export function PreviewPanel({
 
   const currentSeg = edl?.segments[activeSegIdx] ?? edl?.segments[0];
   const currentClip = currentSeg ? clipsByHash[currentSeg.clip_hash] : undefined;
+  const mediaObjectPosition = currentSeg ? cropObjectPosition(currentSeg.text_position) : '50% 50%';
+  const warmGradeClass =
+    currentSeg?.vfx === 'warm_grade' ? 'saturate-125 contrast-110 brightness-105' : '';
+
+  const zoomPreviewClass = (() => {
+    if (!currentSeg) return 'scale-100';
+    if (currentSeg.transition === 'zoom_in' && isPlayingPreview) return 'scale-110';
+    if (currentSeg.transition === 'zoom_out' && isPlayingPreview) return 'scale-100';
+    if (currentSeg.transition === 'zoom_out') return 'scale-110 origin-center';
+    if (currentSeg.transition === 'zoom_in') return 'scale-100';
+    return 'scale-100';
+  })();
 
   return (
     <section className="flex flex-col rounded-xl border border-zinc-800/90 bg-zinc-900/60">
@@ -144,7 +182,6 @@ export function PreviewPanel({
       </div>
 
       <div className="space-y-4 p-4">
-        {/* 9:16 Phone Viewport */}
         <div className="mx-auto w-full max-w-[260px]">
           <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[24px] border-4 border-zinc-800 bg-black shadow-2xl">
             {isCompletedRender && renderJob?.output_url ? (
@@ -162,8 +199,9 @@ export function PreviewPanel({
                     key={currentClip.asset_url}
                     src={currentClip.asset_url}
                     alt={currentClip.manifest.filename}
-                    className={`h-full w-full object-cover transition-transform duration-1000 ${
-                      isPlayingPreview ? 'scale-110' : 'scale-100'
+                    style={{ objectPosition: mediaObjectPosition }}
+                    className={`h-full w-full object-cover transition-transform duration-1000 ${zoomPreviewClass} ${warmGradeClass} ${
+                      isPlayingPreview ? 'scale-110' : ''
                     }`}
                   />
                 ) : (
@@ -173,25 +211,32 @@ export function PreviewPanel({
                     src={currentClip.asset_url}
                     muted
                     playsInline
-                    className={`h-full w-full object-cover transition-transform duration-700 ${
-                      currentSeg.transition === 'zoom_in' && isPlayingPreview ? 'scale-105' : 'scale-100'
-                    }`}
+                    style={{ objectPosition: mediaObjectPosition }}
+                    className={`h-full w-full object-cover transition-transform duration-700 ${zoomPreviewClass} ${warmGradeClass}`}
                   />
+                )}
+                {currentSeg.vfx === 'flash' && isPlayingPreview && (
+                  <div className="pointer-events-none absolute inset-0 animate-pulse bg-white/50" />
+                )}
+                {currentSeg.vfx === 'warm_grade' && (
+                  <div className="pointer-events-none absolute inset-0 bg-amber-500/10 mix-blend-soft-light" />
                 )}
                 {audioUrl && <audio ref={audioRef} src={audioUrl} className="hidden" />}
 
-                {/* Live Overlay Text Preview */}
-                {currentSeg.overlay_text && (
+                {currentSeg.overlay_text && !edl?.karaoke_enabled && (
                   <div
-                    className={`pointer-events-none absolute inset-x-4 flex justify-center text-center ${
-                      currentSeg.text_position === 'top'
-                        ? 'top-10'
-                        : currentSeg.text_position === 'bottom'
-                          ? 'bottom-16'
-                          : 'top-1/2 -translate-y-1/2'
-                    }`}
+                    className={`pointer-events-none absolute inset-x-4 flex justify-center text-center ${overlayPositionClass(
+                      currentSeg.text_position,
+                    )}`}
                   >
                     <span className="rounded px-2 py-1 text-sm font-bold leading-tight text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                      {currentSeg.overlay_text}
+                    </span>
+                  </div>
+                )}
+                {edl?.karaoke_enabled && currentSeg.overlay_text && (
+                  <div className="pointer-events-none absolute inset-x-4 top-[70%] flex -translate-y-1/2 justify-center text-center">
+                    <span className="rounded px-2 py-1 text-sm font-bold leading-tight text-amber-200 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
                       {currentSeg.overlay_text}
                     </span>
                   </div>
@@ -202,6 +247,8 @@ export function PreviewPanel({
                     Storyboard Draft · Seg {activeSegIdx + 1}/{edl?.segments.length ?? 0}
                   </span>
                 </div>
+                <div className="pointer-events-none absolute inset-x-3 top-[10%] h-px bg-white/10" title="Safe mid-band" />
+                <div className="pointer-events-none absolute inset-x-3 top-[78%] h-px bg-white/10" />
 
                 <div className="absolute inset-x-0 bottom-3 flex items-center justify-center gap-2">
                   <button
@@ -233,9 +280,11 @@ export function PreviewPanel({
               </div>
             )}
           </div>
+          <p className="mt-1.5 text-center text-[10px] text-zinc-500">
+            Overlay guide: safe mid-band (~70%), above platform chrome
+          </p>
         </div>
 
-        {/* Render Action & Job Progress */}
         <div className="space-y-2">
           <button
             type="button"
@@ -277,21 +326,60 @@ export function PreviewPanel({
                 <p className="mt-1 text-[11px] text-rose-300">{renderJob.error}</p>
               )}
               {isCompletedRender && renderJob.output_url && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-zinc-800 pt-2">
-                  <span className="text-[11px] text-zinc-400">
-                    {renderJob.duration_sec?.toFixed(2)}s ·{' '}
-                    {renderJob.file_size_bytes ? `${(renderJob.file_size_bytes / (1024 * 1024)).toFixed(2)} MB` : ''}
-                  </span>
+                <div className="mt-2.5 space-y-2 border-t border-zinc-800 pt-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-zinc-400">
+                      {renderJob.duration_sec?.toFixed(2)}s ·{' '}
+                      {renderJob.file_size_bytes
+                        ? `${(renderJob.file_size_bytes / (1024 * 1024)).toFixed(2)} MB`
+                        : ''}
+                    </span>
+                    <a
+                      href={`${renderJob.output_url}?download=1`}
+                      download={renderJob.output_filename ?? 'resort-reel.mp4'}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download MP4
+                    </a>
+                  </div>
                   <a
-                    href={`${renderJob.output_url}?download=1`}
-                    download={renderJob.output_filename ?? 'resort-reel.mp4'}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white"
+                    href={`/api/media/outputs/${renderJob.edl_id}/export-pack`}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    Download MP4
+                    <Package className="h-3.5 w-3.5" />
+                    Export for posting (MP4 + caption + silent)
                   </a>
                 </div>
               )}
+            </div>
+          )}
+
+          {isCompletedRender && (
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/80 p-3">
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <ClipboardCheck className="h-3.5 w-3.5 text-amber-400" />
+                Pre-post checklist
+              </div>
+              <ul className="space-y-1.5">
+                {PRE_POST_CHECKS.map((label, idx) => (
+                  <li key={label}>
+                    <label className="flex cursor-pointer items-start gap-2 text-[11px] text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(checklistDone[idx])}
+                        onChange={(e) =>
+                          setChecklistDone((prev) => ({ ...prev, [idx]: e.target.checked }))
+                        }
+                        className="mt-0.5 rounded border-zinc-600"
+                      />
+                      <span className={checklistDone[idx] ? 'text-zinc-500 line-through' : ''}>
+                        {label}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -302,15 +390,19 @@ export function PreviewPanel({
           )}
         </div>
 
-        {/* Social Caption & Hashtags */}
         {edl && (
           <div className="space-y-2.5 border-t border-zinc-800 pt-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-zinc-200">Social Post & Hashtags</h3>
+              <h3 className="text-xs font-semibold text-zinc-200">Hook, Social Post & Hashtags</h3>
               <button
                 type="button"
                 onClick={() =>
-                  copyText('full', `${edl.social_post_caption}\n\n${edl.hashtags.join(' ')}`)
+                  copyText(
+                    'full',
+                    [edl.hook_caption, edl.social_post_caption, edl.hashtags.join(' ')]
+                      .filter(Boolean)
+                      .join('\n\n'),
+                  )
                 }
                 className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700"
               >
@@ -318,6 +410,17 @@ export function PreviewPanel({
                 Copy Full Post
               </button>
             </div>
+
+            <label className="block text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+              Hook caption
+              <input
+                type="text"
+                aria-label="Hook caption"
+                value={edl.hook_caption}
+                onChange={(e) => onUpdateEdl({ ...edl, hook_caption: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-amber-200"
+              />
+            </label>
 
             <textarea
               rows={3}
@@ -343,6 +446,24 @@ export function PreviewPanel({
                 className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-amber-300"
               />
             </div>
+
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 px-2.5 py-2 text-[11px] text-zinc-300">
+              <input
+                type="checkbox"
+                checked={Boolean(edl.karaoke_enabled)}
+                onChange={(e) =>
+                  onUpdateEdl({
+                    ...edl,
+                    karaoke_enabled: e.target.checked,
+                  })
+                }
+                className="mt-0.5 rounded border-zinc-600"
+              />
+              <span>
+                Burn timed karaoke captions (ASS mid-band). Uses Whisper words when set; otherwise
+                paces overlay phrases across each beat. Skips static drawtext when on.
+              </span>
+            </label>
 
             <div className="flex gap-2">
               <button

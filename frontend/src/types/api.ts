@@ -1,7 +1,16 @@
 export type ActiveProviderId = 'gemini' | 'ollama' | 'offline_template';
 export type ProviderId = ActiveProviderId;
 export type TextSafeZone = 'top' | 'center' | 'bottom';
-export type TransitionType = 'cut' | 'fade' | 'zoom_in' | 'slide' | 'wipe';
+export type TransitionType =
+  | 'cut'
+  | 'fade'
+  | 'fadeblack'
+  | 'zoom_in'
+  | 'zoom_out'
+  | 'slide'
+  | 'wipe'
+  | 'circleopen';
+export type SegmentVfx = 'none' | 'flash' | 'warm_grade';
 export type JobStatus = 'queued' | 'preparing' | 'rendering' | 'validating' | 'completed' | 'failed';
 
 export type ClipAnalysisStatus =
@@ -37,6 +46,59 @@ export interface ClipManifest {
   created_at: string;
 }
 
+export interface MediaUsageEntry {
+  times_planned: number;
+  times_rendered: number;
+  last_used_at: string | null;
+  last_edl_id: string | null;
+}
+
+export type AiActivityKind = 'clip_analysis' | 'edl_generation' | 'file_upload' | 'other';
+export type AiActivityStatus = 'running' | 'completed' | 'failed';
+
+export interface AiCallSummary {
+  provider: ProviderId;
+  model: string | null;
+  kind: AiActivityKind;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  estimated_cost_usd: number | null;
+  duration_ms: number | null;
+  message: string;
+}
+
+export interface AiActivitySnapshot {
+  operation_id: string;
+  kind: AiActivityKind;
+  status: AiActivityStatus;
+  provider: ProviderId;
+  model: string | null;
+  phase: string;
+  message: string;
+  progress_pct: number;
+  asset_label: string | null;
+  asset_hashes: string[];
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  estimated_cost_usd: number | null;
+  duration_ms: number | null;
+  error: string | null;
+  started_at: string;
+  updated_at: string;
+}
+
+export interface AiActivityFeed {
+  current: AiActivitySnapshot | null;
+  recent: AiActivitySnapshot[];
+}
+
+export interface GenerateEDLResponse {
+  edl: EditDecisionList;
+  ai_summary: AiCallSummary | null;
+}
+
 export interface ClipItem {
   manifest: ClipManifest;
   cache_hit?: boolean;
@@ -45,6 +107,8 @@ export interface ClipItem {
   warnings?: string[];
   ui_status?: ClipAnalysisStatus;
   error_message?: string;
+  usage?: MediaUsageEntry;
+  ai_summary?: AiCallSummary | null;
 }
 
 export interface AudioBeatMap {
@@ -78,8 +142,15 @@ export interface EDLSegment {
   trim_start: number;
   trim_end: number;
   transition: TransitionType;
+  vfx?: SegmentVfx;
   overlay_text: string;
   text_position: TextSafeZone;
+}
+
+export interface KaraokeWord {
+  start: number;
+  end: number;
+  text: string;
 }
 
 export interface EditDecisionList {
@@ -92,7 +163,10 @@ export interface EditDecisionList {
   social_post_caption: string;
   hashtags: string[];
   segments: EDLSegment[];
+  karaoke_enabled?: boolean;
+  karaoke_words?: KaraokeWord[];
   audio_hash: string;
+  audio_start_sec?: number;
   is_saved_template: boolean;
   notes: string[];
   schema_version: number;

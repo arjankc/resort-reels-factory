@@ -41,11 +41,15 @@ payload = {
 }
 print("Generating EDL...")
 resp = httpx.post(f"{base_url}/generate-edl", json=payload, timeout=300.0)
-edl_data = resp.json()
+payload_out = resp.json()
+edl_data = payload_out.get("edl", payload_out)
+ai_summary = payload_out.get("ai_summary")
+if ai_summary:
+    print("AI summary:", ai_summary.get("message"), ai_summary.get("total_tokens"), ai_summary.get("estimated_cost_usd"))
 edl_id = edl_data.get("edl_id")
 print("EDL Generated ID:", edl_id)
 if not edl_id:
-    print("Failed to generate EDL:", edl_data)
+    print("Failed to generate EDL:", payload_out)
     sys.exit(1)
 
 print("Starting render...")

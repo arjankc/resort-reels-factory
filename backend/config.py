@@ -165,6 +165,10 @@ class Settings(BaseSettings):
         return self.library_dir / "usage_stats.json"
 
     @property
+    def media_usage_path(self) -> Path:
+        return self.library_dir / "media_usage.json"
+
+    @property
     def gemini_usage_log_path(self) -> Path:
         return self.library_dir / "gemini_usage.jsonl"
 

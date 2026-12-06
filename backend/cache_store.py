@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -24,6 +24,8 @@ from backend.schemas import (
     LibraryAudioEntry,
     LibraryClipEntry,
     LibraryIndex,
+    MediaUsageEntry,
+    MediaUsageIndex,
     UsageStats,
     utc_now,
 )
@@ -535,10 +537,96 @@ class CacheStore:
         templates_count = len(self.list_templates())
         outputs_count = len(list(self.settings.outputs_dir.glob("*.mp4")))
         stats = self.get_usage_stats()
+        media = self.get_media_usage()
         return {
             "cached_clips": clips_count,
             "cached_audio": audio_count,
             "saved_templates": templates_count,
             "rendered_outputs": outputs_count,
+            "clips_with_usage": sum(1 for e in media.clips.values() if e.times_rendered or e.times_planned),
+            "audio_with_usage": sum(1 for e in media.audio.values() if e.times_rendered or e.times_planned),
             **stats.model_dump(),
         }
+
+    # ------------------------------------------------------------------
+    # Per-clip / per-audio reuse tracking
+    # ------------------------------------------------------------------
+
+    def get_media_usage(self) -> MediaUsageIndex:
+        """Load clip/audio reuse index (creates empty file if missing)."""
+        path = self.settings.media_usage_path
+        with self._lock:
+            if not path.exists():
+                index = MediaUsageIndex()
+                atomic_write_model(path, index)
+                return index
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                return MediaUsageIndex.model_validate(raw)
+            except (OSError, json.JSONDecodeError, ValidationError):
+                index = MediaUsageIndex()
+                atomic_write_model(path, index)
+                return index
+
+    def get_clip_usage(self, clip_hash: str) -> MediaUsageEntry:
+        validate_sha256(clip_hash)
+        return self.get_media_usage().clips.get(clip_hash, MediaUsageEntry())
+
+    def get_audio_usage(self, audio_hash: str) -> MediaUsageEntry:
+        validate_sha256(audio_hash)
+        return self.get_media_usage().audio.get(audio_hash, MediaUsageEntry())
+
+    def record_edl_media_usage(
+        self,
+        edl: EditDecisionList,
+        *,
+        event: Literal["generate", "render"] = "render",
+    ) -> MediaUsageIndex:
+        """Bump usage for every unique clip (+ audio) referenced by an EDL."""
+        clip_hashes = {seg.clip_hash for seg in edl.segments}
+        now = utc_now()
+        with self._lock:
+            index = self.get_media_usage()
+            clips = dict(index.clips)
+            audio = dict(index.audio)
+
+            for h in clip_hashes:
+                entry = clips.get(h, MediaUsageEntry())
+                updates: dict[str, Any] = {
+                    "last_used_at": now,
+                    "last_edl_id": edl.edl_id,
+                }
+                if event == "render":
+                    updates["times_rendered"] = entry.times_rendered + 1
+                else:
+                    updates["times_planned"] = entry.times_planned + 1
+                clips[h] = entry.model_copy(update=updates)
+
+            audio_entry = audio.get(edl.audio_hash, MediaUsageEntry())
+            audio_updates: dict[str, Any] = {
+                "last_used_at": now,
+                "last_edl_id": edl.edl_id,
+            }
+            if event == "render":
+                audio_updates["times_rendered"] = audio_entry.times_rendered + 1
+            else:
+                audio_updates["times_planned"] = audio_entry.times_planned + 1
+            audio[edl.audio_hash] = audio_entry.model_copy(update=audio_updates)
+
+            updated = MediaUsageIndex(schema_version=1, clips=clips, audio=audio)
+            atomic_write_model(self.settings.media_usage_path, updated)
+            return updated
+
+    def reset_media_usage(self, *, clip_hashes: list[str] | None = None) -> MediaUsageIndex:
+        """Clear all usage, or only the given clip hashes."""
+        with self._lock:
+            if clip_hashes is None:
+                updated = MediaUsageIndex()
+            else:
+                index = self.get_media_usage()
+                clips = dict(index.clips)
+                for h in clip_hashes:
+                    clips.pop(h, None)
+                updated = index.model_copy(update={"clips": clips})
+            atomic_write_model(self.settings.media_usage_path, updated)
+            return updated

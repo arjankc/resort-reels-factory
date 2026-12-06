@@ -10,11 +10,22 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ProviderId = Literal["gemini", "ollama", "offline_template"]
 MediaType = Literal["video", "image"]
 TextSafeZone = Literal["top", "center", "bottom"]
-TransitionType = Literal["cut", "fade", "zoom_in", "slide", "wipe"]
+TransitionType = Literal[
+    "cut",
+    "fade",
+    "fadeblack",
+    "zoom_in",
+    "zoom_out",
+    "slide",
+    "wipe",
+    "circleopen",
+]
+SegmentVfx = Literal["none", "flash", "warm_grade"]
 JobStatus = Literal["queued", "preparing", "rendering", "validating", "completed", "failed"]
 
 # Transitions that use xfade and shorten total duration by overlap
-OVERLAP_TRANSITIONS = frozenset({"fade", "slide", "wipe"})
+OVERLAP_TRANSITIONS = frozenset({"fade", "fadeblack", "slide", "wipe", "circleopen"})
+SLIDE_LIKE_TRANSITIONS = frozenset({"slide", "wipe", "circleopen"})
 
 
 def is_overlap_transition(transition: str) -> bool:
@@ -69,6 +80,7 @@ VIBE_PRESETS = (
     "Fast Beat-Drop Montage",
     "Cozy Slow Morning",
     "Food and Sunset Highlights",
+    "Nature and Relaxation",
 )
 
 FADE_TRANSITION_SEC = 0.25
@@ -81,9 +93,16 @@ def overlap_duration_for_transition(
     fade_duration_sec: float = FADE_TRANSITION_SEC,
 ) -> float:
     """Nominal xfade duration used for timeline math."""
-    if transition in {"slide", "wipe"}:
+    if transition in SLIDE_LIKE_TRANSITIONS:
         return SLIDE_WIPE_TRANSITION_SEC
     return fade_duration_sec
+
+
+def overlap_ratio_for_transition(transition: str) -> float:
+    """Fraction of adjacent segment duration that may be consumed by an xfade."""
+    if transition in SLIDE_LIKE_TRANSITIONS:
+        return 0.45
+    return 0.4
 
 
 def utc_now() -> datetime:
@@ -118,7 +137,7 @@ def calculate_edl_duration(
     segments: list[EDLSegment],
     fade_duration_sec: float = FADE_TRANSITION_SEC,
 ) -> float:
-    """Compute exact rendered video duration accounting for xfade overlaps (fade/slide/wipe)."""
+    """Compute exact rendered video duration accounting for xfade overlaps."""
     if not segments:
         return 0.0
     total = 0.0
@@ -127,7 +146,7 @@ def calculate_edl_duration(
         if idx > 0 and is_overlap_transition(seg.transition):
             prev_dur = segments[idx - 1].trim_end - segments[idx - 1].trim_start
             nominal = overlap_duration_for_transition(seg.transition, fade_duration_sec=fade_duration_sec)
-            ratio = 0.45 if seg.transition in {"slide", "wipe"} else 0.4
+            ratio = overlap_ratio_for_transition(seg.transition)
             effective_overlap = min(nominal, prev_dur * ratio, seg_dur * ratio)
             total += seg_dur - effective_overlap
         else:
@@ -164,6 +183,7 @@ class EDLSegmentDraft(BaseModel):
     trim_start: float = Field(ge=0.0)
     trim_end: float = Field(ge=0.1)
     transition: TransitionType
+    vfx: SegmentVfx = "none"
     overlay_text: str = Field(default="", max_length=120)
     text_position: TextSafeZone
 
@@ -285,6 +305,7 @@ class EDLSegment(BaseModel):
     trim_start: float = Field(ge=0.0)
     trim_end: float = Field(gt=0.0)
     transition: TransitionType = "cut"
+    vfx: SegmentVfx = "none"
     overlay_text: str = Field(default="", max_length=120)
     text_position: TextSafeZone = "center"
 
@@ -292,6 +313,22 @@ class EDLSegment(BaseModel):
     def validate_trim_range(self) -> EDLSegment:
         if self.trim_end <= self.trim_start:
             raise ValueError("trim_end must be greater than trim_start")
+        return self
+
+
+class KaraokeWord(BaseModel):
+    """Word-level karaoke caption timing (seconds)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: float = Field(ge=0.0)
+    end: float = Field(gt=0.0)
+    text: str = Field(min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_span(self) -> KaraokeWord:
+        if self.end <= self.start:
+            raise ValueError("karaoke word end must be greater than start")
         return self
 
 
@@ -309,6 +346,8 @@ class EditDecisionList(BaseModel):
     social_post_caption: str = Field(default="", max_length=1200)
     hashtags: list[str] = Field(default_factory=list, max_length=20)
     segments: list[EDLSegment] = Field(min_length=1)
+    karaoke_enabled: bool = False
+    karaoke_words: list[KaraokeWord] = Field(default_factory=list, max_length=2000)
 
     # Server / Template Metadata
     audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -395,6 +434,27 @@ class UsageStats(BaseModel):
     videos_rendered: int = 0
 
 
+class MediaUsageEntry(BaseModel):
+    """Per-asset reuse counters so EDL generation can prefer fresher media."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    times_planned: int = Field(default=0, ge=0)
+    times_rendered: int = Field(default=0, ge=0)
+    last_used_at: datetime | None = None
+    last_edl_id: str | None = None
+
+
+class MediaUsageIndex(BaseModel):
+    """Persisted map of clip/audio hashes → reuse stats."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int = 1
+    clips: dict[str, MediaUsageEntry] = Field(default_factory=dict)
+    audio: dict[str, MediaUsageEntry] = Field(default_factory=dict)
+
+
 class RenderJobRecord(BaseModel):
     """Persistent state for an asynchronous FFmpeg render job."""
 
@@ -414,6 +474,51 @@ class RenderJobRecord(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+AiActivityKind = Literal["clip_analysis", "edl_generation", "file_upload", "other"]
+AiActivityStatus = Literal["running", "completed", "failed"]
+
+
+class AiCallSummary(BaseModel):
+    """Per-call AI feedback (tokens for Gemini; duration/model for Ollama)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: ProviderId
+    model: str | None = None
+    kind: AiActivityKind = "other"
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    total_tokens: int | None = Field(default=None, ge=0)
+    estimated_cost_usd: float | None = None
+    duration_ms: int | None = Field(default=None, ge=0)
+    message: str = ""
+
+
+class AiActivitySnapshot(BaseModel):
+    """Live or recent AI operation for Studio/Library feedback banners."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str
+    kind: AiActivityKind
+    status: AiActivityStatus = "running"
+    provider: ProviderId
+    model: str | None = None
+    phase: str = "starting"
+    message: str = "Starting…"
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    asset_label: str | None = None
+    asset_hashes: list[str] = Field(default_factory=list)
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    total_tokens: int | None = Field(default=None, ge=0)
+    estimated_cost_usd: float | None = None
+    duration_ms: int | None = Field(default=None, ge=0)
+    error: str | None = None
+    started_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
 class ClipUploadItem(BaseModel):
     """Response item for each uploaded video clip."""
 
@@ -424,6 +529,16 @@ class ClipUploadItem(BaseModel):
     asset_url: str
     thumbnail_url: str | None = None
     warnings: list[str] = Field(default_factory=list)
+    ai_summary: AiCallSummary | None = None
+
+
+class GenerateEDLResponse(BaseModel):
+    """EDL plus optional AI call feedback for the generate-edl endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    edl: EditDecisionList
+    ai_summary: AiCallSummary | None = None
 
 
 class AudioUploadResponse(BaseModel):
@@ -450,6 +565,8 @@ class GenerateEDLRequest(BaseModel):
     provider: ProviderId | None = None
     template_id: str | None = None
     brand_id: str | None = Field(default=None, max_length=64)
+    # Clips already on the active timeline — prefer alternatives when regenerating
+    avoid_clip_hashes: list[str] = Field(default_factory=list, max_length=200)
 
 
 class ManualTagRequest(BaseModel):
@@ -688,6 +805,15 @@ class BatchTagsRequest(BaseModel):
     remove_tags: list[str] = Field(default_factory=list, max_length=40)
     is_favorite: bool | None = None
     notes: str | None = Field(default=None, max_length=2000)
+
+
+class BatchDeleteAssetsRequest(BaseModel):
+    """Remove assets from the library index; optionally unlink source files."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_ids: list[str] = Field(min_length=1, max_length=500)
+    delete_files: bool = False
 
 
 class LibraryScanJob(BaseModel):

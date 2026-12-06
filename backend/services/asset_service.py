@@ -182,32 +182,23 @@ class AssetService:
             )
 
         self.cache_store.record_usage(cache_misses=1)
-        provider = get_provider(active_provider_id, settings=self.settings, cache_store=self.cache_store)
-        manifest = await provider.analyze_clip(
-            video_path=stored_path,
+        item = await self._analyze_clip_with_activity(
+            stored_path=stored_path,
             clip_hash=clip_hash,
-            filename=display_name,
+            display_name=display_name,
             duration_sec=probe.duration_sec,
             width=probe.width,
             height=probe.height,
             fps=probe.fps,
             media_type=media_type,
+            provider_id=active_provider_id,
         )
-        self.cache_store.save_clip_manifest(manifest, archive_old=True)
-
-        warnings = []
-        if not manifest.analyzed:
+        warnings = list(item.warnings)
+        if not item.manifest.analyzed:
             warnings.append(
                 "Clip marked as unanalyzed in Offline Template Mode. Switch to Gemini/Ollama for AI analysis or add manual tags."
             )
-
-        return ClipUploadItem(
-            manifest=manifest,
-            cache_hit=False,
-            asset_url=f"/api/media/clips/{clip_hash}",
-            thumbnail_url=f"/api/media/thumbnails/{clip_hash}",
-            warnings=warnings,
-        )
+        return item.model_copy(update={"warnings": warnings})
 
     async def reanalyze_clip(
         self,
@@ -233,25 +224,99 @@ class AssetService:
 
         active_provider_id = provider_override or self.settings.ai_provider
         self.cache_store.record_usage(cache_misses=1)
-        provider = get_provider(active_provider_id, settings=self.settings, cache_store=self.cache_store)
-        manifest = await provider.analyze_clip(
-            video_path=stored_path,
+        return await self._analyze_clip_with_activity(
+            stored_path=stored_path,
             clip_hash=clip_hash,
-            filename=display_name,
+            display_name=display_name,
             duration_sec=probe.duration_sec,
             width=probe.width,
             height=probe.height,
             fps=probe.fps,
             media_type=media_type,
+            provider_id=active_provider_id,
         )
-        self.cache_store.save_clip_manifest(manifest, archive_old=True)
-        return ClipUploadItem(
-            manifest=manifest,
-            cache_hit=False,
-            asset_url=f"/api/media/clips/{clip_hash}",
-            thumbnail_url=f"/api/media/thumbnails/{clip_hash}",
-            warnings=[],
+
+    async def _analyze_clip_with_activity(
+        self,
+        *,
+        stored_path: Path,
+        clip_hash: str,
+        display_name: str,
+        duration_sec: float,
+        width: int | None,
+        height: int | None,
+        fps: float | None,
+        media_type: str,
+        provider_id: ProviderId,
+    ) -> ClipUploadItem:
+        import time as _time
+
+        from backend.ai_activity import get_ai_activity_tracker
+        from backend.schemas import AiCallSummary
+
+        provider = get_provider(provider_id, settings=self.settings, cache_store=self.cache_store)
+        tracker = get_ai_activity_tracker()
+        model_hint = None
+        if provider_id == "gemini":
+            model_hint = self.settings.gemini_model
+        elif provider_id == "ollama":
+            model_hint = self.settings.ollama_vision_model
+        op_id = tracker.start(
+            kind="clip_analysis",
+            provider=provider_id,  # type: ignore[arg-type]
+            model=model_hint,
+            message=f"Analyzing {display_name}…",
+            asset_label=display_name,
+            asset_hashes=[clip_hash],
         )
+        t0 = _time.monotonic()
+        try:
+            manifest = await provider.analyze_clip(
+                video_path=stored_path,
+                clip_hash=clip_hash,
+                filename=display_name,
+                duration_sec=duration_sec,
+                width=width,
+                height=height,
+                fps=fps,
+                media_type=media_type,  # type: ignore[arg-type]
+            )
+            self.cache_store.save_clip_manifest(manifest, archive_old=True)
+            duration_ms = int((_time.monotonic() - t0) * 1000)
+            live = tracker.peek_current()
+            summary = AiCallSummary(
+                provider=provider_id,  # type: ignore[arg-type]
+                model=(live.model if live else None) or model_hint,
+                kind="clip_analysis",
+                input_tokens=live.input_tokens if live else None,
+                output_tokens=live.output_tokens if live else None,
+                total_tokens=live.total_tokens if live else None,
+                estimated_cost_usd=live.estimated_cost_usd if live else None,
+                duration_ms=duration_ms,
+                message=(live.message if live and live.message else f"Analyzed {display_name}"),
+            )
+            tracker.complete(
+                operation_id=op_id,
+                success=True,
+                message=summary.message,
+                summary=summary,
+            )
+            return ClipUploadItem(
+                manifest=manifest,
+                cache_hit=False,
+                asset_url=f"/api/media/clips/{clip_hash}",
+                thumbnail_url=f"/api/media/thumbnails/{clip_hash}",
+                warnings=[],
+                ai_summary=summary,
+            )
+        except Exception as exc:
+            tracker.complete(
+                operation_id=op_id,
+                success=False,
+                message=f"Analysis failed: {exc}",
+                error=str(exc),
+            )
+            raise
 
     def apply_manual_tags(self, clip_hash: str, req: ManualTagRequest) -> ClipManifest:
         validate_sha256(clip_hash)

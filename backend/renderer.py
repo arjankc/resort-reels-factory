@@ -20,6 +20,7 @@ from backend.schemas import (
     calculate_edl_duration,
     is_overlap_transition,
     overlap_duration_for_transition,
+    overlap_ratio_for_transition,
 )
 from backend.services.edl_service import validate_edl_against_clips
 
@@ -48,9 +49,24 @@ DEFAULT_FONT_CANDIDATES = (
 # xfade names for overlap-style creative transitions
 XFADE_BY_TRANSITION = {
     "fade": "fade",
+    "fadeblack": "fadeblack",
     "slide": "slideleft",
     "wipe": "wipeleft",
+    "circleopen": "circleopen",
 }
+
+
+def _segment_vfx_filters(vfx: str) -> list[str]:
+    """Per-segment hit VFX applied after normalize/zoom, before drawtext."""
+    if vfx == "flash":
+        # Brief white flash-in at segment start (beat hits / hard cuts).
+        return ["fade=t=in:st=0:d=0.12:color=white"]
+    if vfx == "warm_grade":
+        return [
+            "eq=contrast=1.06:saturation=1.14:brightness=0.02",
+            "colorbalance=rs=0.05:gs=0.02:bs=-0.04",
+        ]
+    return []
 
 
 class RenderError(RuntimeError):
@@ -175,11 +191,29 @@ def escape_ffmpeg_filter_path(path: Path) -> str:
 
 
 def _drawtext_y_expr(position: str) -> str:
+    """Platform-safe Y for IG/TikTok chrome: mid-band bottom (~70%), padded top (~12%)."""
     if position == "top":
-        return "220"
+        return "h*0.12"
     if position == "bottom":
-        return "h-text_h-320"
+        # ~70% down the frame — above typical Reels/TikTok UI chrome
+        return "h*0.70-text_h/2"
     return "(h-text_h)/2"
+
+
+def _crop_xy_for_safe_zone(text_safe_zone: str, out_w: int, out_h: int) -> str:
+    """Scale-to-cover crop with light subject bias from text_safe_zone (negative space for text).
+
+    Avoid commas inside expressions — FFmpeg filter graphs use comma as the filter separator.
+    """
+    x = f"(iw-{out_w})/2"
+    # text at top ⇒ keep subject lower; text at bottom ⇒ keep subject higher
+    if text_safe_zone == "top":
+        y = f"(ih-{out_h})*0.72"
+    elif text_safe_zone == "bottom":
+        y = f"(ih-{out_h})*0.22"
+    else:
+        y = f"(ih-{out_h})/2"
+    return f"crop={out_w}:{out_h}:{x}:{y}"
 
 
 class ReelRenderer:
@@ -324,32 +358,40 @@ class ReelRenderer:
                         "setpts=PTS-STARTPTS",
                     ]
                 else:
-                    # Base 9:16 scale-to-cover + center crop + normalize FPS/SAR/timebase
+                    # Base 9:16 scale-to-cover + subject-biased crop + normalize FPS/SAR/timebase
+                    crop_filter = _crop_xy_for_safe_zone(seg.text_position, out_w, out_h)
                     filters = [
                         f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase",
-                        f"crop={out_w}:{out_h}",
+                        crop_filter,
                         "setsar=1",
                         f"fps={out_fps}",
                         "format=yuv420p",
                         "setpts=PTS-STARTPTS",
                     ]
 
-                    # Stronger progressive zoom_in for viral punch-ins
-                    if seg.transition == "zoom_in":
+                    # Progressive zoom_in / zoom_out punch (then concat, not xfade)
+                    if seg.transition in {"zoom_in", "zoom_out"}:
                         total_frames = max(1, int(round(seg_dur * out_fps)))
                         zoom_w = out_w * 2
                         zoom_h = out_h * 2
                         filters.append(f"scale={zoom_w}:{zoom_h}")
+                        if seg.transition == "zoom_in":
+                            z_expr = f"min(1.0+0.18*(on/{total_frames}),1.18)"
+                        else:
+                            z_expr = f"max(1.15-0.15*(on/{total_frames}),1.0)"
                         filters.append(
-                            f"zoompan=z='min(1.0+0.18*(on/{total_frames}),1.18)':d=1:"
+                            f"zoompan=z='{z_expr}':d=1:"
                             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                             f"s={out_w}x{out_h}:fps={out_fps}"
                         )
                         filters.append("setsar=1,format=yuv420p,setpts=PTS-STARTPTS")
 
-                # Text overlay using UTF-8 textfile — thick outline (TikTok/Reels style)
+                filters.extend(_segment_vfx_filters(getattr(seg, "vfx", "none") or "none"))
+
+                # When karaoke ASS is burned globally, skip per-segment drawtext to avoid double captions
+                karaoke_on = bool(getattr(edl, "karaoke_enabled", False))
                 wrapped = wrap_overlay_text(seg.overlay_text)
-                if wrapped:
+                if wrapped and not karaoke_on:
                     if not caps.drawtext_available:
                         logger.warning("Skipping overlay_text on %s: FFmpeg drawtext unavailable", seg.segment_id)
                     else:
@@ -371,7 +413,7 @@ class ReelRenderer:
                 filters.append("settb=AVTB")
                 filter_chains.append(f"[{idx}:v]" + ",".join(filters) + f"[v{idx}]")
 
-            # Chain segments: hard cuts, zoom (already baked), or xfade (fade/slide/wipe)
+            # Chain segments: hard cuts, zoom (already baked), or xfade
             current_label = "[v0]"
             current_dur = seg_durations[0]
             for idx in range(1, len(edl.segments)):
@@ -382,7 +424,7 @@ class ReelRenderer:
                 xfade_name = XFADE_BY_TRANSITION.get(seg.transition)
                 if xfade_name and is_overlap_transition(seg.transition):
                     nominal = overlap_duration_for_transition(seg.transition)
-                    ratio = 0.45 if seg.transition in {"slide", "wipe"} else 0.4
+                    ratio = overlap_ratio_for_transition(seg.transition)
                     overlap = min(nominal, prev_dur * ratio, seg_dur * ratio)
                     offset = max(0.05, round(current_dur - overlap, 4))
                     next_label = f"[xf{idx}]"
@@ -397,12 +439,31 @@ class ReelRenderer:
                     current_label = next_label
                     current_dur = current_dur + seg_dur
 
-            # Trim and fade out music track
+            # Optional karaoke ASS burn-in (mid-band; skips drawtext when enabled)
+            if bool(getattr(edl, "karaoke_enabled", False)):
+                from backend.services.caption_service import build_karaoke_ass, resolve_karaoke_words
+
+                words = resolve_karaoke_words(edl)
+                ass_path = work_dir / "karaoke.ass"
+                build_karaoke_ass(
+                    words,
+                    ass_path,
+                    play_res_x=out_w,
+                    play_res_y=out_h,
+                    font_name="Arial",
+                )
+                escaped_ass = escape_ffmpeg_filter_path(ass_path)
+                next_label = "[vkara]"
+                filter_chains.append(f"{current_label}ass='{escaped_ass}'{next_label}")
+                current_label = next_label
+
+            # Trim, loudness-normalize, then fade out music track
             final_dur = round(current_dur, 4)
             fade_d = min(1.0, max(0.2, final_dur * 0.35))
             fade_st = max(0.0, round(final_dur - fade_d, 4))
             filter_chains.append(
                 f"[{audio_input_idx}:a]atrim=0:{final_dur:.4f},asetpts=PTS-STARTPTS,"
+                f"loudnorm=I=-14:TP=-1.5:LRA=11,"
                 f"afade=t=out:st={fade_st:.4f}:d={fade_d:.4f}[aout]"
             )
 

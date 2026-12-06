@@ -1,11 +1,25 @@
-import { CheckSquare, Film, Heart, Image as ImageIcon, Music, Square } from 'lucide-react';
+import {
+  CheckSquare,
+  Film,
+  Heart,
+  Image as ImageIcon,
+  Loader2,
+  Music,
+  Sparkles,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import type { LibraryAnalysisStatus, MediaAssetListItem } from '../../types/api';
 
 interface AssetCardProps {
   asset: MediaAssetListItem;
   selected: boolean;
+  isAnalyzing?: boolean;
+  isDeleting?: boolean;
   onToggleSelect: () => void;
   onOpen: () => void;
+  onAnalyze?: () => void;
+  onDelete?: () => void;
 }
 
 const ANALYSIS_BADGE: Record<LibraryAnalysisStatus, string> = {
@@ -22,8 +36,23 @@ function formatLabel(status: LibraryAnalysisStatus): string {
   return status.replace(/_/g, ' ');
 }
 
-export function AssetCard({ asset, selected, onToggleSelect, onOpen }: AssetCardProps) {
+export function AssetCard({
+  asset,
+  selected,
+  isAnalyzing = false,
+  isDeleting = false,
+  onToggleSelect,
+  onOpen,
+  onAnalyze,
+  onDelete,
+}: AssetCardProps) {
   const sceneTag = asset.clip_manifest?.scene_tag;
+  const canAnalyze =
+    Boolean(onAnalyze) &&
+    asset.available &&
+    asset.media_type !== 'audio' &&
+    asset.analysis_status !== 'analyzing';
+  const busy = isAnalyzing || isDeleting;
 
   return (
     <article
@@ -93,6 +122,48 @@ export function AssetCard({ asset, selected, onToggleSelect, onOpen }: AssetCard
             <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] text-sky-300" title="AI scene (read-only)">
               AI: {sceneTag}
             </span>
+          )}
+        </div>
+        <div className="mt-1 flex gap-1">
+          {canAnalyze && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAnalyze?.();
+              }}
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"
+            >
+              {isAnalyzing ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  …
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3 w-3" />
+                  {asset.analysis_status === 'analyzed' || asset.analysis_status === 'cached'
+                    ? 'Re-analyze'
+                    : 'Analyze'}
+                </>
+              )}
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete();
+              }}
+              aria-label={`Delete ${asset.filename}`}
+              title="Remove from library"
+              className="inline-flex items-center justify-center rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+            >
+              {isDeleting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+            </button>
           )}
         </div>
       </div>

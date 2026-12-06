@@ -47,7 +47,7 @@ Never force unavailable footage into a pattern.
 
 ## EDL requirements
 
-Use real `clip_hash` values, valid trims inside `duration_sec`, opener = highest useful hook, first transition = `cut`, align to `cut_timestamps` when available, honor transition overlaps (`fade`/`slide`/`wipe`).
+Use real `clip_hash` values, valid trims inside `duration_sec`, opener = highest useful hook, first transition = `cut`, align to `cut_timestamps` when available, honor transition overlaps (`fade`/`fadeblack`/`slide`/`wipe`/`circleopen`), and use segment `vfx` (`flash` / `warm_grade`) sparingly on hits and amenity beats.
 
 Do not fabricate beat timestamps — AudioBeatMap is authoritative.
 

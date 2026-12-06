@@ -253,10 +253,12 @@ def extract_keyframes(
     duration_sec: float,
     settings: Settings | None = None,
     is_image: bool = False,
+    max_frames: int = 3,
 ) -> list[Path]:
     """Extract representative keyframes for Ollama vision (stills or begin/mid/end)."""
     cfg = settings or get_settings()
     out_dir.mkdir(parents=True, exist_ok=True)
+    frame_budget = max(1, min(3, int(max_frames)))
 
     if is_image:
         frame_path = out_dir / "keyframe_1.jpg"
@@ -268,9 +270,10 @@ def extract_keyframes(
             "-frames:v",
             "1",
             "-vf",
-            "scale='min(720,iw)':-2",
+            # Keep frames tiny for Colab/Cloudflare tunnels (HTTP 524 on long prompts).
+            "scale='min(256,iw)':-2",
             "-q:v",
-            "3",
+            "8",
             str(frame_path),
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
@@ -281,13 +284,20 @@ def extract_keyframes(
         return [frame_path]
 
     if duration_sec <= 0.5:
-        timestamps = [0.0, duration_sec * 0.5, max(0.0, duration_sec - 0.05)]
+        candidates = [0.0, duration_sec * 0.5, max(0.0, duration_sec - 0.05)]
     else:
-        timestamps = [
+        candidates = [
             round(max(0.1, duration_sec * 0.10), 3),
             round(duration_sec * 0.50, 3),
             round(min(duration_sec - 0.1, duration_sec * 0.90), 3),
         ]
+    # Prefer mid when shrinking: mid / begin+mid / begin+mid+end
+    if frame_budget == 1:
+        timestamps = [candidates[1]]
+    elif frame_budget == 2:
+        timestamps = [candidates[0], candidates[1]]
+    else:
+        timestamps = candidates
 
     frames: list[Path] = []
     for idx, ts in enumerate(timestamps, start=1):
@@ -302,9 +312,10 @@ def extract_keyframes(
             "-frames:v",
             "1",
             "-vf",
-            "scale='min(720,iw)':-2",
+            # Smaller JPEG keyframes → fewer vision tokens → fewer Cloudflare 524s.
+            "scale='min(256,iw)':-2",
             "-q:v",
-            "3",
+            "8",
             str(frame_path),
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)

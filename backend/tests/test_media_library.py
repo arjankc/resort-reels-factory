@@ -363,7 +363,8 @@ def test_render_from_library_source_unchanged(tmp_path: Path) -> None:
             },
         )
         assert edl_res.status_code == 200, edl_res.text
-        edl = edl_res.json()
+        edl_payload = edl_res.json()
+        edl = edl_payload["edl"] if "edl" in edl_payload else edl_payload
 
         render = client.post("/api/render", json=edl)
         assert render.status_code in {200, 202}, render.text
@@ -425,3 +426,36 @@ def test_audio_source_indexes_mp4_as_music(library_env) -> None:
     beat = svc.materialize_audio_for_studio(music_sha)
     assert beat.audio_hash == music_sha
     assert beat.duration_sec > 0
+
+
+def test_delete_asset_removes_index_keeps_file_by_default(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    media_root = tmp_path / "media"
+    clip = _make_clip(media_root / "gone_later.mp4", color="purple", duration=2.0)
+    cfg = Settings(
+        DATA_DIR=str(data),
+        AI_PROVIDER="offline_template",
+        MEDIA_ALLOWED_ROOTS=str(tmp_path),
+    )
+    cfg.ensure_data_dirs()
+    store = CacheStore(cfg)
+    svc = MediaLibraryService(settings=cfg, cache_store=store)
+    src = svc.register_source(
+        MediaSourceCreateRequest(name="Del Media", root_path=str(media_root), source_type="mixed")
+    )
+    assert _wait_scan(svc, svc.start_scan(source_id=src.source_id)).status == "completed"
+    sha = compute_sha256_file(clip)
+    assert svc.get_asset(sha) is not None
+
+    result = svc.delete_asset(sha, delete_files=False)
+    assert result["removed_from_library"] is True
+    assert svc.get_asset(sha) is None
+    assert clip.is_file()
+
+    assert _wait_scan(svc, svc.start_scan(source_id=src.source_id)).status == "completed"
+    assert svc.get_asset(sha) is not None
+
+    result2 = svc.delete_asset(sha, delete_files=True)
+    assert result2["removed_from_library"] is True
+    assert not clip.exists()
+    assert svc.get_asset(sha) is None

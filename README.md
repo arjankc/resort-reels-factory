@@ -19,7 +19,7 @@ Resort Reels Factory converts raw B-roll footage (5–15s clips), a user-supplie
   - `offline_template` (**Deterministic Zero-LLM Fallback**): Zero network calls and zero LLM calls. Operates strictly from cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDLs with smart scene remapping.
 - **Content-Addressed Cache (`backend/cache_store.py`)**: Streams uploaded media in chunks to compute SHA-256 digests (`data/cache/clips/<sha256>.json`, `data/cache/audio/<sha256>.json`, `data/cache/templates/<edl_id>.json`). Atomic writes (`NamedTemporaryFile` + `fsync` + `os.replace`) and schema/analysis version archiving prevent partial writes or stale cache collisions.
 - **Deterministic Local Audio Analysis (`backend/audio_offline.py`)**: Shared across all providers using `librosa` and `soundfile` to extract BPM, onset strength, `beat_timestamps`, musically spaced `cut_timestamps`, energy profile, and `drop_timestamp`.
-- **Automated FFmpeg Renderer (`backend/renderer.py`)**: Subprocess-only (`shell=False`) FFmpeg pipeline normalizing arbitrary source aspect ratios to `1080×1920` 30fps `yuv420p` H.264 + AAC, applying Python-wrapped UTF-8 `drawtext` overlays, `cut` / `0.25s fade (xfade)` / `zoom_in` transitions, looped audio with 1s fade-out, and post-render `ffprobe` verification.
+- **Automated FFmpeg Renderer (`backend/renderer.py`)**: Subprocess-only (`shell=False`) FFmpeg pipeline normalizing arbitrary source aspect ratios to `1080×1920` 30fps `yuv420p` H.264 + AAC, applying platform-safe UTF-8 `drawtext` (or optional karaoke ASS), subject-biased 9:16 crop, transitions (`cut`, `fade`/`fadeblack`, `slide`/`wipe`/`circleopen`, `zoom_in`/`zoom_out`), per-segment hit VFX (`flash`, `warm_grade`), `loudnorm` + fade-out on the music bed, and post-render `ffprobe` verification.
 
 ```mermaid
 flowchart LR
@@ -141,9 +141,13 @@ Open the studio at `http://127.0.0.1:5173`.
 
 When the Colab session dies, re-run the notebook and update `OLLAMA_BASE_URL` (the tunnel hostname changes each time).
 
-### 4. Offline Template Mode (`AI_PROVIDER=offline_template`)
+### 4. Offline Template Mode (`AI_PROVIDER=offline_template`) — guaranteed local demos
 - **Ollama vs. Offline Template**: Ollama runs LLM inference (local or Colab); **Offline Template Mode runs zero LLMs**.
 - Reuses any previously cached `ClipManifest`s and `AudioBeatMap`s, supports manual scene tagging (`PATCH /api/clips/{clip_hash}/tags`) for newly uploaded footage (never fabricating AI analysis), and builds beat-aligned EDLs from 5 built-in hospitality recipes or saved EDL templates (remapping old clip hashes to available clips).
+- **Use `offline_template` for demos and CI** when Gemini quotas or Ollama/Colab tunnels (HTTP 524 under vision load) must not block the Studio → EDL → render loop.
+- **Media reuse tracking**: `data/library/media_usage.json` records which clips/audio appear in generated EDLs and finished renders. Offline ranking, AI prompts, and reconcile fillers prefer lower `times_rendered` / fresher assets. Studio shows **Fresh** / **Used N×** badges; reset via `POST /api/media-usage/reset`.
+- Publish polish: renders apply platform-safe overlay placement, `loudnorm` on the music bed, optional karaoke ASS burn-in, and an **Export for posting** zip (`MP4` + `caption.txt` + silent master) via `/api/media/outputs/{edl_id}/export-pack`.
+- Optional VO karaoke: `pip install faster-whisper`, then `POST /api/captions/transcribe` with an `audio_hash`. Without Whisper, enable **Burn timed karaoke captions** to pace overlay phrases into mid-band ASS. Put resort-name fixes in `data/caption_replacements.json`.
 
 ---
 
@@ -175,10 +179,13 @@ curl -X POST http://127.0.0.1:8000/api/upload/clips \
 curl -X POST http://127.0.0.1:8000/api/upload/audio \
   -F "file=@track.mp3"
 
-# Generate an EDL
+# Generate an EDL (response: { "edl": {...}, "ai_summary": {...} })
 curl -X POST http://127.0.0.1:8000/api/generate-edl \
   -H "Content-Type: application/json" \
   -d '{"clip_hashes":["<sha256_1>","<sha256_2>"],"audio_hash":"<audio_sha256>","vibe":"POV: Hidden Luxury Escape","target_duration":15}'
+
+# Live AI activity (phases / tokens / cost) while analyze or generate is running
+curl http://127.0.0.1:8000/api/ai-activity
 
 # Legacy cached uploads + templates
 curl http://127.0.0.1:8000/api/library
@@ -245,5 +252,5 @@ npm run build
 1. **Multimodal AI & Provider Independence**: A strict `AIProvider` interface decouples visual understanding and creative direction from the rest of the stack. Users can switch at runtime between **Gemini** (native video upload + structured Pydantic output), **Ollama** (local FFmpeg keyframe extraction + vision/text models), and **Offline Template Mode** (deterministic recipes, zero network/LLM calls)—all producing identical validated `ClipManifest` and `EditDecisionList` contracts.
 2. **Content-Addressed Caching**: Streaming SHA-256 hashing identifies media by byte content rather than filename, avoiding redundant cloud inference while preserving per-upload display filenames in `library/index.json` via atomic `os.replace` writes.
 3. **Deterministic Beat Synchronization**: Local `librosa` and `soundfile` signal processing separates raw beats from musically spaced cut boundaries and high-energy drop detection, constraining AI planners to real timestamps.
-4. **Editable EDLs & Verified FFmpeg Rendering**: Creators refine trims, transitions (`cut`, `0.25s xfade`, `zoom_in`), safe-zone overlays, and captions before an asynchronous FFmpeg pipeline renders and `ffprobe`-validates `1080×1920` H.264/AAC MP4 exports.
+4. **Editable EDLs & Verified FFmpeg Rendering**: Creators refine trims, transitions (`cut`, `fade`/`fadeblack`, `slide`/`wipe`/`circleopen`, `zoom_in`/`zoom_out`), hit VFX (`flash`, `warm_grade`), safe-zone overlays, and captions before an asynchronous FFmpeg pipeline renders and `ffprobe`-validates `1080×1920` H.264/AAC MP4 exports.
 5. **Resilient Architecture**: Built with single-process concurrency protections (thread-safe locking on library indices) and robust background job persistence (stale job recovery on server restart) to ensure local-first reliability without the overhead of heavy external databases like SQLite or Docker deployments.

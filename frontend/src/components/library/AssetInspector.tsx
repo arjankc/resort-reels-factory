@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, Sparkles, Star, X } from 'lucide-react';
+import { Loader2, Sparkles, Star, Trash2, X } from 'lucide-react';
 import type { MediaAssetListItem, ProviderId } from '../../types/api';
 import { TagEditor } from './TagEditor';
 
@@ -8,9 +8,11 @@ interface AssetInspectorProps {
   editorialSuggestions: string[];
   isSaving: boolean;
   isAnalyzing: boolean;
+  isDeleting?: boolean;
   onClose: () => void;
   onSave: (patch: { user_tags?: string[]; notes?: string; is_favorite?: boolean }) => void;
   onAnalyze?: (provider?: ProviderId) => void;
+  onDelete?: () => void;
 }
 
 export function AssetInspector({
@@ -18,9 +20,11 @@ export function AssetInspector({
   editorialSuggestions,
   isSaving,
   isAnalyzing,
+  isDeleting = false,
   onClose,
   onSave,
   onAnalyze,
+  onDelete,
 }: AssetInspectorProps) {
   const [notes, setNotes] = useState('');
   const [tags, setTags] = useState<string[]>([]);
@@ -128,22 +132,44 @@ export function AssetInspector({
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 Analyzing…
               </span>
+            ) : asset.analysis_status === 'analyzed' || asset.analysis_status === 'cached' ? (
+              'Re-analyze with AI'
             ) : (
-              'Run AI analysis'
+              'Analyze with AI'
             )}
           </button>
         )}
       </div>
 
-      <div className="border-t border-zinc-800 p-4">
+      <div className="space-y-2 border-t border-zinc-800 p-4">
         <button
           type="button"
-          disabled={isSaving}
+          disabled={isSaving || isDeleting}
           onClick={() => onSave({ user_tags: tags, notes, is_favorite: favorite })}
           className="w-full rounded-lg bg-amber-500/90 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
         >
           {isSaving ? 'Saving…' : 'Save changes'}
         </button>
+        {onDelete && (
+          <button
+            type="button"
+            disabled={isDeleting || isSaving || isAnalyzing}
+            onClick={onDelete}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+          >
+            {isDeleting ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Deleting…
+              </>
+            ) : (
+              <>
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete from library
+              </>
+            )}
+          </button>
+        )}
       </div>
     </aside>
   );

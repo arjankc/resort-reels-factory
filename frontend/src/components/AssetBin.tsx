@@ -99,6 +99,20 @@ export function AssetBin({
                   <CheckSquare className="h-3.5 w-3.5" />
                 </button>
                 <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-200">{item.manifest.filename}</span>
+                {(item.usage?.times_rendered || item.usage?.times_planned) ? (
+                  <span
+                    className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400"
+                    title="How often this clip appeared in generated/rendered reels"
+                  >
+                    {item.usage.times_rendered > 0
+                      ? `Used ${item.usage.times_rendered}×`
+                      : `Draft ${item.usage.times_planned}×`}
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400/90">
+                    Fresh
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -243,6 +257,19 @@ export function AssetBin({
                       >
                         {status}
                       </span>
+                      {(item.usage?.times_rendered || 0) > 0 ? (
+                        <span className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                          Used {item.usage!.times_rendered}×
+                        </span>
+                      ) : (item.usage?.times_planned || 0) > 0 ? (
+                        <span className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                          Draft {item.usage!.times_planned}×
+                        </span>
+                      ) : (
+                        <span className="rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400/90">
+                          Fresh
+                        </span>
+                      )}
                       <span className="rounded bg-zinc-800/90 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
                         {manifest.scene_tag}
                       </span>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { EDITORIAL_TAGS } from '../../types/api';
-import type { AudioBeatMap, ClipItem, MediaAssetListItem } from '../../types/api';
+import type { AiCallSummary, AudioBeatMap, ClipItem, MediaAssetListItem } from '../../types/api';
 import { AssetGrid } from './AssetGrid';
 import { AssetInspector } from './AssetInspector';
 import { CollectionsPanel } from './CollectionsPanel';
@@ -15,6 +15,8 @@ interface MediaLibraryPageProps {
   onAddClips: (items: ClipItem[]) => void;
   onAddAudio: (beatMap: AudioBeatMap, assetUrl: string) => void;
   onGoToStudio: () => void;
+  onAiBusyChange?: (busy: boolean) => void;
+  onAiSummary?: (summary: AiCallSummary | null) => void;
 }
 
 const DEFAULT_FILTERS: LibraryFilterState = {
@@ -27,13 +29,68 @@ const DEFAULT_FILTERS: LibraryFilterState = {
   sort: 'filename',
 };
 
-export function MediaLibraryPage({ onAddClips, onAddAudio, onGoToStudio }: MediaLibraryPageProps) {
+export function MediaLibraryPage({
+  onAddClips,
+  onAddAudio,
+  onGoToStudio,
+  onAiBusyChange,
+  onAiSummary,
+}: MediaLibraryPageProps) {
   const queryClient = useQueryClient();
   const [filters, setFilters] = useState<LibraryFilterState>(DEFAULT_FILTERS);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [inspectorId, setInspectorId] = useState<string | null>(null);
   const [activeScanJobId, setActiveScanJobId] = useState<string | null>(null);
+  const [analyzingAssetId, setAnalyzingAssetId] = useState<string | null>(null);
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
+  const [analyzeProgress, setAnalyzeProgress] = useState<{ done: number; total: number } | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  const bumpAiActivity = () => {
+    void queryClient.invalidateQueries({ queryKey: ['ai-activity'] });
+  };
+
+  const pushSummary = (summary: AiCallSummary | null | undefined) => {
+    if (summary) onAiSummary?.(summary);
+  };
+
+  const collectUnanalyzedAssetIds = async (): Promise<string[]> => {
+    const ids: string[] = [];
+    for (const status of ['not_analyzed', 'failed'] as const) {
+      let offset = 0;
+      const limit = 200;
+      for (;;) {
+        const page = await api.listLibraryAssets({
+          analysis_status: status,
+          available: true,
+          offset,
+          limit,
+          sort: 'filename',
+        });
+        for (const a of page.items) {
+          if (a.media_type === 'video' || a.media_type === 'image') {
+            ids.push(a.asset_id);
+          }
+        }
+        offset += page.items.length;
+        if (offset >= page.total || page.items.length === 0) break;
+      }
+    }
+    return Array.from(new Set(ids));
+  };
+
+  const confirmDelete = (count: number): { proceed: boolean; deleteFiles: boolean } => {
+    const proceed = window.confirm(
+      count === 1
+        ? 'Remove this asset from the Media Library index?\n\nSource files on disk are kept unless you choose OK on the next prompt.'
+        : `Remove ${count} assets from the Media Library index?\n\nSource files on disk are kept unless you choose OK on the next prompt.`,
+    );
+    if (!proceed) return { proceed: false, deleteFiles: false };
+    const deleteFiles = window.confirm(
+      'Also permanently delete the source file(s) from disk?\n\nChoose Cancel to only unregister from the library (recommended).',
+    );
+    return { proceed: true, deleteFiles };
+  };
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedSearch(filters.search.trim()), 300);
@@ -126,9 +183,128 @@ export function MediaLibraryPage({ onAddClips, onAddAudio, onGoToStudio }: Media
   });
 
   const analyzeMutation = useMutation({
-    mutationFn: (assetId: string) => api.analyzeLibraryAsset(assetId),
-    onSuccess: refreshLibrary,
+    mutationFn: async (assetId: string) => {
+      setAnalyzingAssetId(assetId);
+      onAiSummary?.(null);
+      bumpAiActivity();
+      try {
+        return await api.analyzeLibraryAsset(assetId);
+      } finally {
+        setAnalyzingAssetId((cur) => (cur === assetId ? null : cur));
+      }
+    },
+    onSuccess: (item) => {
+      pushSummary(item.ai_summary);
+      bumpAiActivity();
+      refreshLibrary();
+    },
   });
+
+  const runAnalyzeQueue = async (assetIds: string[]) => {
+    const results = [];
+    onAiSummary?.(null);
+    setAnalyzeProgress({ done: 0, total: assetIds.length });
+    for (let i = 0; i < assetIds.length; i += 1) {
+      const id = assetIds[i];
+      setAnalyzingAssetId(id);
+      bumpAiActivity();
+      try {
+        const item = await api.analyzeLibraryAsset(id);
+        results.push(item);
+        pushSummary(item.ai_summary);
+      } catch {
+        // Continue remaining; failures show via analysis_status refresh
+      }
+      setAnalyzeProgress({ done: i + 1, total: assetIds.length });
+      // Refresh mid-queue so badges update as each finishes
+      if ((i + 1) % 3 === 0) refreshLibrary();
+    }
+    setAnalyzingAssetId(null);
+    setAnalyzeProgress(null);
+    bumpAiActivity();
+    return results;
+  };
+
+  const analyzeQueueMutation = useMutation({
+    mutationFn: (assetIds: string[]) => runAnalyzeQueue(assetIds),
+    onSuccess: refreshLibrary,
+    onError: () => {
+      setAnalyzingAssetId(null);
+      setAnalyzeProgress(null);
+    },
+  });
+
+  const analyzeAllMutation = useMutation({
+    mutationFn: async () => {
+      const ids = await collectUnanalyzedAssetIds();
+      if (ids.length === 0) return [];
+      return runAnalyzeQueue(ids);
+    },
+    onSuccess: refreshLibrary,
+    onError: () => {
+      setAnalyzingAssetId(null);
+      setAnalyzeProgress(null);
+    },
+  });
+
+  const analyzeBusy =
+    Boolean(analyzingAssetId) ||
+    analyzeMutation.isPending ||
+    analyzeQueueMutation.isPending ||
+    analyzeAllMutation.isPending;
+
+  useEffect(() => {
+    onAiBusyChange?.(analyzeBusy);
+  }, [analyzeBusy, onAiBusyChange]);
+
+  const deleteMutation = useMutation({
+    mutationFn: async ({ assetId, deleteFiles }: { assetId: string; deleteFiles: boolean }) => {
+      setDeletingAssetId(assetId);
+      try {
+        return await api.deleteLibraryAsset(assetId, deleteFiles);
+      } finally {
+        setDeletingAssetId((cur) => (cur === assetId ? null : cur));
+      }
+    },
+    onSuccess: (_res, vars) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(vars.assetId);
+        return next;
+      });
+      setInspectorId((cur) => (cur === vars.assetId ? null : cur));
+      refreshLibrary();
+    },
+  });
+
+  const deleteSelectedMutation = useMutation({
+    mutationFn: async ({ assetIds, deleteFiles }: { assetIds: string[]; deleteFiles: boolean }) => {
+      return api.batchDeleteLibraryAssets(assetIds, deleteFiles);
+    },
+    onSuccess: (_res, vars) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of vars.assetIds) next.delete(id);
+        return next;
+      });
+      setInspectorId((cur) => (cur && vars.assetIds.includes(cur) ? null : cur));
+      refreshLibrary();
+    },
+  });
+
+  const requestDeleteAsset = (assetId: string) => {
+    const { proceed, deleteFiles } = confirmDelete(1);
+    if (!proceed) return;
+    deleteMutation.mutate({ assetId, deleteFiles });
+  };
+
+  const requestDeleteSelected = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const { proceed, deleteFiles } = confirmDelete(ids.length);
+    if (!proceed) return;
+    deleteSelectedMutation.mutate({ assetIds: ids, deleteFiles });
+  };
 
   const addToStudioMutation = useMutation({
     mutationFn: async (assetIds: string[]) => {
@@ -279,20 +455,50 @@ export function MediaLibraryPage({ onAddClips, onAddAudio, onGoToStudio }: Media
           filters={filters}
           selectedCount={selectedIds.size}
           totalCount={assetsQuery.data?.total ?? 0}
+          unanalyzedCount={statsQuery.data?.unanalyzed_assets ?? 0}
           isAddingToStudio={addToStudioMutation.isPending}
+          isAnalyzingSelected={analyzeQueueMutation.isPending}
+          isAnalyzingAll={analyzeAllMutation.isPending}
+          analyzeProgress={analyzeProgress}
+          isDeletingSelected={deleteSelectedMutation.isPending}
           onChangeFilters={setFilters}
           onAddToStoryboard={addClipsToStoryboard}
           onUseAsAudio={useSelectedAsAudio}
+          onAnalyzeAll={() => {
+            const n = statsQuery.data?.unanalyzed_assets ?? 0;
+            const ok = window.confirm(
+              n > 0
+                ? `Analyze all unscanned video/image assets (~${n})?\n\nThis runs one-by-one with the active AI provider and may take a while.`
+                : 'No unscanned assets reported. Retry failed/unanalyzed clips anyway?',
+            );
+            if (ok) analyzeAllMutation.mutate();
+          }}
+          onAnalyzeSelected={() => {
+            const ids = items
+              .filter(
+                (a) =>
+                  selectedIds.has(a.asset_id) &&
+                  a.available &&
+                  a.media_type !== 'audio',
+              )
+              .map((a) => a.asset_id);
+            if (ids.length > 0) analyzeQueueMutation.mutate(ids);
+          }}
+          onDeleteSelected={requestDeleteSelected}
           onClearSelection={() => setSelectedIds(new Set())}
         />
         <AssetGrid
           items={items}
           selectedIds={selectedIds}
+          analyzingAssetId={analyzingAssetId}
+          deletingAssetId={deletingAssetId}
           isLoading={assetsQuery.isLoading}
           isError={assetsQuery.isError}
           errorMessage={assetsQuery.error instanceof Error ? assetsQuery.error.message : undefined}
           onToggleSelect={toggleSelect}
           onOpenAsset={setInspectorId}
+          onAnalyzeAsset={(assetId) => analyzeMutation.mutate(assetId)}
+          onDeleteAsset={requestDeleteAsset}
         />
       </div>
 
@@ -303,11 +509,13 @@ export function MediaLibraryPage({ onAddClips, onAddAudio, onGoToStudio }: Media
             editorialSuggestions={editorialTags}
             isSaving={updateAssetMutation.isPending}
             isAnalyzing={analyzeMutation.isPending}
+            isDeleting={deletingAssetId === inspectorAsset.asset_id || deleteMutation.isPending}
             onClose={() => setInspectorId(null)}
             onSave={(patch) =>
               updateAssetMutation.mutate({ assetId: inspectorAsset.asset_id, patch })
             }
             onAnalyze={() => analyzeMutation.mutate(inspectorAsset.asset_id)}
+            onDelete={() => requestDeleteAsset(inspectorAsset.asset_id)}
           />
         </div>
       )}

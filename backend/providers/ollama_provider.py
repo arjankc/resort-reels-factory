@@ -12,7 +12,9 @@ from pathlib import Path
 import httpx
 from pydantic import ValidationError
 
+from backend.ai_activity import get_ai_activity_tracker
 from backend.audio_offline import analyze_audio_offline
+from backend.brand_loader import format_brand_context
 from backend.cache_store import CacheStore
 from backend.config import Settings, get_settings
 from backend.media_utils import extract_keyframes
@@ -26,8 +28,14 @@ from backend.schemas import (
     MediaType,
     utc_now,
 )
-from backend.brand_loader import format_brand_context
 from backend.services.edl_service import reconcile_edl_draft, resolve_creative_direction
+
+
+def _activity(**kwargs) -> None:
+    try:
+        get_ai_activity_tracker().update(**kwargs)
+    except Exception:
+        pass
 
 
 def _extract_json_text(raw: str) -> str:
@@ -46,6 +54,22 @@ def _model_is_installed(requested: str, installed: list[str]) -> bool:
         return True
     base = requested.split(":", 1)[0]
     return any(m == requested or (":" not in requested and m.split(":", 1)[0] == base) for m in installed)
+
+
+def _format_ollama_http_error(exc: httpx.HTTPStatusError) -> str:
+    """Turn Cloudflare HTML timeouts into an actionable message."""
+    status = exc.response.status_code
+    body = (exc.response.text or "").strip()
+    looks_like_cf = "<!DOCTYPE html>" in body[:80] or "cloudflare" in body[:400].lower()
+    if status == 524 or (status in {502, 504} and looks_like_cf):
+        return (
+            f"Ollama tunnel timed out (HTTP {status}). Cloudflare free tunnels cut "
+            "idle/long origins around ~100s — vision prompts on Colab often exceed that. "
+            "Retry with fewer clips (1–2 at a time), wait for the Colab cell to finish, "
+            "or refresh the trycloudflare URL and restart the API."
+        )
+    snippet = body[:300] if body else "(empty body)"
+    return f"Ollama returned HTTP {status}: {snippet}"
 
 
 class OllamaProvider(AIProvider):
@@ -144,6 +168,16 @@ class OllamaProvider(AIProvider):
         await self._require_model(self.settings.ollama_vision_model)
         base_url = self.settings.ollama_base_url.rstrip("/")
 
+        # Cloudflare free tunnels ~100s; multi-frame VL prompts often 524 before Ollama finishes.
+        tunnel_mode = "trycloudflare.com" in base_url.lower() or "cloudflare" in base_url.lower()
+        max_frames = 1 if tunnel_mode else 3
+
+        _activity(
+            phase="keyframes",
+            message=f"Extracting keyframes for Ollama ({self.settings.ollama_vision_model})…",
+            progress_pct=25,
+            model=self.settings.ollama_vision_model,
+        )
         with tempfile.TemporaryDirectory(prefix="rrf_keyframes_") as tmp_dir:
             frames = await asyncio.to_thread(
                 extract_keyframes,
@@ -152,11 +186,17 @@ class OllamaProvider(AIProvider):
                 duration_sec,
                 self.settings,
                 media_type == "image",
+                max_frames,
             )
             images_b64 = [base64.b64encode(frame.read_bytes()).decode("ascii") for frame in frames]
 
+        frame_hint = (
+            "1 mid-clip keyframe"
+            if len(images_b64) == 1
+            else f"{len(images_b64)} keyframes (beginning/middle/end)"
+        )
         prompt = (
-            "You are analyzing 3 keyframes (beginning, middle, end) from a hospitality/resort B-roll video clip.\n"
+            f"You are analyzing {frame_hint} from a hospitality/resort B-roll video clip.\n"
             f"Clip duration is {duration_sec:.2f} seconds.\n"
             "Respond ONLY with valid JSON matching the requested schema:\n"
             "- scene_tag: one of pool, mountain_view, dining, food, room_view, bonfire, nature, architecture, spa, activity, people, sunset, other "
@@ -186,15 +226,27 @@ class OllamaProvider(AIProvider):
             ],
             "stream": False,
             "format": ClipAnalysisDraft.model_json_schema(),
-            "options": {"temperature": 0.2},
+            # Cap output + keep model warm; large VL prompts + cold load often hit CF 524 (~100s).
+            "keep_alive": "30m",
+            "options": {"temperature": 0.2, "num_predict": 400},
         }
 
         try:
+            _activity(
+                phase="vision",
+                message=f"Running Ollama vision ({self.settings.ollama_vision_model}, {len(images_b64)} frame(s))…",
+                progress_pct=55,
+            )
             async with httpx.AsyncClient(timeout=float(self.settings.ollama_timeout_sec)) as client:
                 resp = await client.post(f"{base_url}/api/chat", json=payload)
                 resp.raise_for_status()
                 body = resp.json()
             self.cache_store.record_usage(ollama_requests=1)
+            _activity(
+                phase="done",
+                message=f"Ollama vision finished ({self.settings.ollama_vision_model})",
+                progress_pct=90,
+            )
         except httpx.TimeoutException as exc:
             raise ProviderError(
                 "ollama",
@@ -204,7 +256,7 @@ class OllamaProvider(AIProvider):
         except httpx.HTTPStatusError as exc:
             raise ProviderError(
                 "ollama",
-                f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:300]}",
+                _format_ollama_http_error(exc),
                 status_code=502,
             ) from exc
         except httpx.RequestError as exc:
@@ -273,15 +325,19 @@ class OllamaProvider(AIProvider):
         template_id: str | None = None,
         brand_id: str | None = None,
         audio_start_sec: float | None = None,
+        avoid_clip_hashes: list[str] | None = None,
     ) -> EditDecisionList:
         del audio_start_sec  # reserved for future timeline offsets
+        del template_id
         await self._require_model(self.settings.ollama_text_model)
         base_url = self.settings.ollama_base_url.rstrip("/")
         norm_vibe, vibe_cfg, brand = resolve_creative_direction(
             vibe, brand_id=brand_id, settings=self.settings
         )
         brand_section = format_brand_context(brand)
+        avoid_set = {h for h in (avoid_clip_hashes or []) if h}
 
+        usage_index = self.cache_store.get_media_usage()
         clips_payload = [
             {
                 "clip_hash": c.clip_hash,
@@ -294,6 +350,13 @@ class OllamaProvider(AIProvider):
                 "best_segment_end": c.best_segment_end,
                 "text_safe_zone": c.text_safe_zone,
                 "visual_summary": c.visual_summary,
+                "times_rendered": usage_index.clips.get(c.clip_hash).times_rendered
+                if c.clip_hash in usage_index.clips
+                else 0,
+                "times_planned": usage_index.clips.get(c.clip_hash).times_planned
+                if c.clip_hash in usage_index.clips
+                else 0,
+                "on_current_timeline": c.clip_hash in avoid_set,
             }
             for c in clips
         ]
@@ -315,17 +378,22 @@ class OllamaProvider(AIProvider):
             "C. DROP/PEAK: strongest emotional or scenic beat near drop_timestamp when available.\n"
             "D. CTA close: short invitation overlay (e.g. 'SAVE THIS SPOT') — factual, no fake offers.\n\n"
             "Constraints:\n"
-            f"1. Total duration ~{target_duration}s (overlap ~0.25s on fade; ~0.35s on slide/wipe).\n"
+            f"1. Total duration ~{target_duration}s (overlap ~0.25s on fade/fadeblack; ~0.35s on slide/wipe/circleopen).\n"
             "2. Align segment lengths with candidate_cut_timestamps where available.\n"
             "3. Respect each clip duration_sec: 0 <= trim_start < trim_end <= duration_sec; prefer best_segment window.\n"
-            "4. Never open with a low hook_score clip. No consecutive duplicate clip_hash if alternatives exist.\n"
+            "4. Never open with a low hook_score clip. No consecutive duplicate clip_hash if alternatives exist. "
+            "Prefer lower times_rendered / times_planned when clips are equally suitable "
+            "(rotate inventory across reels). Strongly prefer on_current_timeline=false so regenerates swap media.\n"
             "5. Stay factual to visual_summary; never invent amenities or dishes.\n"
             "6. overlay_text: 2-5 word social/hospitality hooks grounded in visual_summary "
             "(examples: 'POV: Hidden escape', 'Slow down here', 'Golden light', 'Save this spot'). "
             "Empty string on rapid filler cuts. NEVER use scene_tag/mood words alone "
             "(dining, cozy, architecture, spa, room, serene, etc.).\n"
-            "7. Transitions: cut | fade | zoom_in | slide | wipe — first segment MUST be cut.\n"
-            "8. hook_caption: scroll-stopping phrase (4+ words), not a single tag. "
+            "7. Transitions: cut | fade | fadeblack | zoom_in | zoom_out | slide | wipe | circleopen — "
+            "first segment MUST be cut; zoom_in/zoom_out for punch; fadeblack/circleopen for peak/mood.\n"
+            "8. vfx per segment: none | flash | warm_grade. Use flash sparingly on drop/hit hard cuts; "
+            "warm_grade on hospitality amenity/proof beats; default none.\n"
+            "9. hook_caption: scroll-stopping phrase (4+ words), not a single tag. "
             "social_post_caption and hashtags: hospitality-native and factual.\n"
         )
 
@@ -334,15 +402,23 @@ class OllamaProvider(AIProvider):
             "messages": [{"role": "user", "content": prompt}],
             "stream": False,
             "format": EDLDraft.model_json_schema(),
-            "options": {"temperature": 0.35},
+            "keep_alive": "30m",
+            "options": {"temperature": 0.35, "num_predict": 1200},
         }
 
         try:
+            _activity(
+                phase="edl",
+                message=f"Ollama directing reel ({self.settings.ollama_text_model}, {len(clips)} clips)…",
+                progress_pct=45,
+                model=self.settings.ollama_text_model,
+            )
             async with httpx.AsyncClient(timeout=float(self.settings.ollama_timeout_sec)) as client:
                 resp = await client.post(f"{base_url}/api/chat", json=payload)
                 resp.raise_for_status()
                 body = resp.json()
             self.cache_store.record_usage(ollama_requests=1)
+            _activity(phase="reconcile", message="Ollama EDL draft ready · reconciling…", progress_pct=85)
         except httpx.TimeoutException as exc:
             raise ProviderError(
                 "ollama",
@@ -352,7 +428,7 @@ class OllamaProvider(AIProvider):
         except httpx.HTTPStatusError as exc:
             raise ProviderError(
                 "ollama",
-                f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text[:300]}",
+                _format_ollama_http_error(exc),
                 status_code=502,
             ) from exc
         except httpx.RequestError as exc:
@@ -374,4 +450,5 @@ class OllamaProvider(AIProvider):
             model=self.settings.ollama_text_model,
             settings=self.settings,
             brand_id=brand_id,
+            avoid_clip_hashes=list(avoid_set),
         )

@@ -152,6 +152,32 @@ def test_edl_duration_calculation_with_fade_overlap() -> None:
     assert edl.hashtags == ["#resort", "#luxuryescape"]
 
 
+def test_edl_duration_fadeblack_and_circleopen_overlap() -> None:
+    h1 = _sample_hash("fb1")
+    h2 = _sample_hash("fb2")
+    segments = [
+        EDLSegment(segment_id="s1", clip_hash=h1, trim_start=0.0, trim_end=4.0, transition="cut"),
+        EDLSegment(
+            segment_id="s2",
+            clip_hash=h2,
+            trim_start=0.0,
+            trim_end=4.0,
+            transition="fadeblack",
+            vfx="warm_grade",
+        ),
+        EDLSegment(
+            segment_id="s3",
+            clip_hash=h1,
+            trim_start=0.0,
+            trim_end=3.0,
+            transition="circleopen",
+            vfx="flash",
+        ),
+    ]
+    # 4.0 + (4.0 - 0.25) + (3.0 - 0.35) = 10.4
+    assert calculate_edl_duration(segments) == 10.4
+
+
 def test_cache_store_hit_filename_override_and_version_archive(temp_store: CacheStore) -> None:
     h = _sample_hash("clip_dup")
     manifest = ClipManifest(
