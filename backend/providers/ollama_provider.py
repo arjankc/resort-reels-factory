@@ -47,6 +47,10 @@ def _extract_json_text(raw: str) -> str:
     return cleaned
 
 
+# Warm window for sequential same-pass calls (e.g. Analyze-all). Cross-pass swaps use unload.
+PASS_KEEP_ALIVE = "5m"
+
+
 def _model_is_installed(requested: str, installed: list[str]) -> bool:
     if requested in installed:
         return True
@@ -54,6 +58,19 @@ def _model_is_installed(requested: str, installed: list[str]) -> bool:
         return True
     base = requested.split(":", 1)[0]
     return any(m == requested or (":" not in requested and m.split(":", 1)[0] == base) for m in installed)
+
+
+def _models_match(a: str, b: str) -> bool:
+    """True when two Ollama model tags refer to the same installed weight."""
+    if a == b:
+        return True
+    a_base, _, a_tag = a.partition(":")
+    b_base, _, b_tag = b.partition(":")
+    if a_base != b_base:
+        return False
+    a_tag = a_tag or "latest"
+    b_tag = b_tag or "latest"
+    return a_tag == b_tag
 
 
 def _format_ollama_http_error(exc: httpx.HTTPStatusError) -> str:
@@ -135,11 +152,20 @@ class OllamaProvider(AIProvider):
                 details={"missing_models": missing},
             )
 
+        vision = self.settings.ollama_vision_model
+        text = self.settings.ollama_text_model
+        if _models_match(vision, text):
+            msg = f"Ollama pass model ready ({vision}; one resident at a time)"
+        else:
+            msg = (
+                f"Ollama pass models ready (vision={vision}, text={text}; "
+                "one resident at a time)"
+            )
         return ProviderHealth(
             provider="ollama",
             available=True,
             configured=True,
-            message=f"Ollama ready (vision={self.settings.ollama_vision_model}, text={self.settings.ollama_text_model})",
+            message=msg,
             models=installed,
         )
 
@@ -154,6 +180,54 @@ class OllamaProvider(AIProvider):
                 status_code=503,
             )
 
+    async def _list_loaded_models(self) -> list[str]:
+        """Return model names currently resident per Ollama /api/ps (best-effort)."""
+        base_url = self.settings.ollama_base_url.rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(f"{base_url}/api/ps")
+                resp.raise_for_status()
+                data = resp.json()
+        except Exception:
+            return []
+        models = data.get("models") or []
+        names: list[str] = []
+        for entry in models:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name") or entry.get("model")
+            if name:
+                names.append(str(name))
+        return names
+
+    async def _unload_model(self, model_name: str) -> None:
+        """Immediately free VRAM for a loaded model (Ollama keep_alive: 0)."""
+        base_url = self.settings.ollama_base_url.rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                await client.post(
+                    f"{base_url}/api/generate",
+                    json={"model": model_name, "keep_alive": 0, "prompt": ""},
+                )
+        except Exception:
+            # Best-effort: next load may still queue until Ollama evicts idle weights.
+            pass
+
+    async def _ensure_only(self, model_name: str) -> None:
+        """Unload any resident models that are not the upcoming pass target."""
+        loaded = await self._list_loaded_models()
+        others = [m for m in loaded if not _models_match(m, model_name)]
+        if not others:
+            return
+        _activity(
+            phase="unload",
+            message=f"Unloading {', '.join(others)} so {model_name} can occupy VRAM…",
+            progress_pct=18,
+            model=model_name,
+        )
+        for other in others:
+            await self._unload_model(other)
+
     async def analyze_clip(
         self,
         video_path: Path,
@@ -165,7 +239,10 @@ class OllamaProvider(AIProvider):
         fps: float | None = None,
         media_type: MediaType = "video",
     ) -> ClipManifest:
-        await self._require_model(self.settings.ollama_vision_model)
+        vision_model = self.settings.ollama_vision_model
+        await self._require_model(vision_model)
+        # Evict a leftover text (or other) pass model before vision; keep vision warm across Analyze-all.
+        await self._ensure_only(vision_model)
         base_url = self.settings.ollama_base_url.rstrip("/")
 
         # Cloudflare free tunnels ~100s; multi-frame VL prompts often 524 before Ollama finishes.
@@ -174,9 +251,9 @@ class OllamaProvider(AIProvider):
 
         _activity(
             phase="keyframes",
-            message=f"Extracting keyframes for Ollama ({self.settings.ollama_vision_model})…",
+            message=f"Extracting keyframes for Ollama ({vision_model})…",
             progress_pct=25,
-            model=self.settings.ollama_vision_model,
+            model=vision_model,
         )
         with tempfile.TemporaryDirectory(prefix="rrf_keyframes_") as tmp_dir:
             frames = await asyncio.to_thread(
@@ -216,7 +293,7 @@ class OllamaProvider(AIProvider):
         )
 
         payload = {
-            "model": self.settings.ollama_vision_model,
+            "model": vision_model,
             "messages": [
                 {
                     "role": "user",
@@ -226,15 +303,15 @@ class OllamaProvider(AIProvider):
             ],
             "stream": False,
             "format": ClipAnalysisDraft.model_json_schema(),
-            # Cap output + keep model warm; large VL prompts + cold load often hit CF 524 (~100s).
-            "keep_alive": "30m",
+            # Short warm window so Analyze-all reuses vision without pinning VRAM for hours.
+            "keep_alive": PASS_KEEP_ALIVE,
             "options": {"temperature": 0.2, "num_predict": 400},
         }
 
         try:
             _activity(
                 phase="vision",
-                message=f"Running Ollama vision ({self.settings.ollama_vision_model}, {len(images_b64)} frame(s))…",
+                message=f"Running Ollama vision ({vision_model}, {len(images_b64)} frame(s))…",
                 progress_pct=55,
             )
             async with httpx.AsyncClient(timeout=float(self.settings.ollama_timeout_sec)) as client:
@@ -244,13 +321,13 @@ class OllamaProvider(AIProvider):
             self.cache_store.record_usage(ollama_requests=1)
             _activity(
                 phase="done",
-                message=f"Ollama vision finished ({self.settings.ollama_vision_model})",
+                message=f"Ollama vision finished ({vision_model})",
                 progress_pct=90,
             )
         except httpx.TimeoutException as exc:
             raise ProviderError(
                 "ollama",
-                f"Ollama vision request timed out after {self.settings.ollama_timeout_sec}s while loading/running {self.settings.ollama_vision_model}.",
+                f"Ollama vision request timed out after {self.settings.ollama_timeout_sec}s while loading/running {vision_model}.",
                 status_code=504,
             ) from exc
         except httpx.HTTPStatusError as exc:
@@ -295,7 +372,7 @@ class OllamaProvider(AIProvider):
             schema_version=self.settings.cache_schema_version,
             analysis_version=self.settings.analysis_version,
             provider="ollama",
-            model=self.settings.ollama_vision_model,
+            model=vision_model,
             created_at=utc_now(),
         )
 
@@ -329,7 +406,10 @@ class OllamaProvider(AIProvider):
     ) -> EditDecisionList:
         del audio_start_sec  # reserved for future timeline offsets
         del template_id
-        await self._require_model(self.settings.ollama_text_model)
+        text_model = self.settings.ollama_text_model
+        await self._require_model(text_model)
+        # Swap off vision (or any other) weight before the EDL pass.
+        await self._ensure_only(text_model)
         base_url = self.settings.ollama_base_url.rstrip("/")
         norm_vibe, vibe_cfg, brand = resolve_creative_direction(
             vibe, brand_id=brand_id, settings=self.settings
@@ -398,57 +478,71 @@ class OllamaProvider(AIProvider):
         )
 
         payload = {
-            "model": self.settings.ollama_text_model,
+            "model": text_model,
             "messages": [{"role": "user", "content": prompt}],
             "stream": False,
             "format": EDLDraft.model_json_schema(),
-            "keep_alive": "30m",
+            "keep_alive": PASS_KEEP_ALIVE,
             "options": {"temperature": 0.35, "num_predict": 1200},
         }
 
         try:
             _activity(
                 phase="edl",
-                message=f"Ollama directing reel ({self.settings.ollama_text_model}, {len(clips)} clips)…",
+                message=f"Ollama directing reel ({text_model}, {len(clips)} clips)…",
                 progress_pct=45,
-                model=self.settings.ollama_text_model,
+                model=text_model,
             )
-            async with httpx.AsyncClient(timeout=float(self.settings.ollama_timeout_sec)) as client:
-                resp = await client.post(f"{base_url}/api/chat", json=payload)
-                resp.raise_for_status()
-                body = resp.json()
-            self.cache_store.record_usage(ollama_requests=1)
-            _activity(phase="reconcile", message="Ollama EDL draft ready · reconciling…", progress_pct=85)
-        except httpx.TimeoutException as exc:
-            raise ProviderError(
-                "ollama",
-                f"Ollama EDL generation timed out after {self.settings.ollama_timeout_sec}s.",
-                status_code=504,
-            ) from exc
-        except httpx.HTTPStatusError as exc:
-            raise ProviderError(
-                "ollama",
-                _format_ollama_http_error(exc),
-                status_code=502,
-            ) from exc
-        except httpx.RequestError as exc:
-            raise ProviderError("ollama", f"Ollama request error: {exc}", status_code=503) from exc
+            try:
+                async with httpx.AsyncClient(timeout=float(self.settings.ollama_timeout_sec)) as client:
+                    resp = await client.post(f"{base_url}/api/chat", json=payload)
+                    resp.raise_for_status()
+                    body = resp.json()
+                self.cache_store.record_usage(ollama_requests=1)
+                _activity(phase="reconcile", message="Ollama EDL draft ready · reconciling…", progress_pct=85)
+            except httpx.TimeoutException as exc:
+                raise ProviderError(
+                    "ollama",
+                    f"Ollama EDL generation timed out after {self.settings.ollama_timeout_sec}s.",
+                    status_code=504,
+                ) from exc
+            except httpx.HTTPStatusError as exc:
+                raise ProviderError(
+                    "ollama",
+                    _format_ollama_http_error(exc),
+                    status_code=502,
+                ) from exc
+            except httpx.RequestError as exc:
+                raise ProviderError("ollama", f"Ollama request error: {exc}", status_code=503) from exc
 
-        raw_content = str(body.get("message", {}).get("content", ""))
-        try:
-            draft = EDLDraft.model_validate_json(_extract_json_text(raw_content))
-        except (ValidationError, json.JSONDecodeError) as exc:
-            raise ProviderError("ollama", f"Ollama text model returned invalid EDL JSON: {exc}", status_code=502) from exc
+            raw_content = str(body.get("message", {}).get("content", ""))
+            try:
+                draft = EDLDraft.model_validate_json(_extract_json_text(raw_content))
+            except (ValidationError, json.JSONDecodeError) as exc:
+                raise ProviderError(
+                    "ollama",
+                    f"Ollama text model returned invalid EDL JSON: {exc}",
+                    status_code=502,
+                ) from exc
 
-        return reconcile_edl_draft(
-            draft,
-            clips=clips,
-            audio=audio,
-            vibe=norm_vibe,
-            target_duration=target_duration,
-            provider="ollama",
-            model=self.settings.ollama_text_model,
-            settings=self.settings,
-            brand_id=brand_id,
-            avoid_clip_hashes=list(avoid_set),
-        )
+            return reconcile_edl_draft(
+                draft,
+                clips=clips,
+                audio=audio,
+                vibe=norm_vibe,
+                target_duration=target_duration,
+                provider="ollama",
+                model=text_model,
+                settings=self.settings,
+                brand_id=brand_id,
+                avoid_clip_hashes=list(avoid_set),
+            )
+        finally:
+            # Free the EDL pass model so the next vision batch can claim VRAM.
+            _activity(
+                phase="unload",
+                message=f"Unloading EDL model ({text_model})…",
+                progress_pct=95,
+                model=text_model,
+            )
+            await self._unload_model(text_model)

@@ -127,16 +127,17 @@ Open the studio at `http://127.0.0.1:5173`.
 ### 3. Ollama Pipeline (`AI_PROVIDER=ollama`) — local or Colab
 
 1. Point `OLLAMA_BASE_URL` at `http://127.0.0.1:11434` **or** a Colab Cloudflare tunnel URL (`https://….trycloudflare.com`).
-2. Pull matching models (`OLLAMA_VISION_MODEL=qwen2.5vl:7b`, `OLLAMA_TEXT_MODEL=qwen2.5:7b` recommended for Colab T4).
-3. `OllamaProvider` extracts FFmpeg keyframes, calls `/api/chat` for clip analysis, then text EDL generation; audio beats stay local.
+2. Pull pass models (`OLLAMA_VISION_MODEL` for clip analysis, `OLLAMA_TEXT_MODEL` for EDL direction). Defaults `qwen2.5vl:7b` / `qwen2.5:7b` fit Colab T4 **one at a time**.
+3. `OllamaProvider` runs **pass-scoped residency**: vision analyze keeps the VL model warm briefly for Analyze-all; starting EDL generation unloads other resident models, then unloads the text model when the pass finishes — so larger single-pass models can use full VRAM.
+4. Audio beats stay local (librosa); no Ollama call.
 
 **Colab runbook (recommended on weak GPUs):**
 
 1. Open [`notebooks/colab_ollama_tunnel.ipynb`](notebooks/colab_ollama_tunnel.ipynb) in Google Colab.
 2. Runtime → Change runtime type → **T4 GPU**.
-3. Run all cells; keep the final `cloudflared` cell running.
+3. Run all cells; keep the tunnel + monitor cells running. Pull every pass model you configured (disk can hold several; VRAM holds one).
 4. Copy the printed `https://….trycloudflare.com` URL into `.env` as `OLLAMA_BASE_URL` (no trailing slash).
-5. Set `AI_PROVIDER=ollama`, restart uvicorn, confirm `/api/health` → `providers.ollama.available: true`.
+5. Set `AI_PROVIDER=ollama`, restart uvicorn, confirm `/api/health` → `providers.ollama.available: true` (message notes “one resident at a time”).
 6. In the studio, switch **AI Provider** to Ollama, re-analyze clips, generate EDL, render.
 
 When the Colab session dies, re-run the notebook and update `OLLAMA_BASE_URL` (the tunnel hostname changes each time).
