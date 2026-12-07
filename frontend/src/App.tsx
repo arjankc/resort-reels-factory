@@ -398,7 +398,7 @@ export function StudioApp() {
               isSelectingTrack={selectMediaAudioMutation.isPending}
               uploadError={audioUploadError}
               libraryTracks={libraryQuery.data?.audio_tracks ?? []}
-              mediaAudioAssets={mediaAudioQuery.data?.assets ?? []}
+              mediaAudioAssets={mediaAudioQuery.data?.items ?? []}
               onUploadAudio={(file) => uploadAudioMutation.mutate(file)}
               onSelectLibraryTrack={(beatMap, assetUrl) => {
                 setActiveAudio(beatMap);
