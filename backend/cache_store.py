@@ -26,6 +26,7 @@ from backend.schemas import (
     LibraryIndex,
     MediaUsageEntry,
     MediaUsageIndex,
+    ReferenceStyleProfile,
     UsageStats,
     utc_now,
 )
@@ -630,3 +631,36 @@ class CacheStore:
                 updated = index.model_copy(update={"clips": clips})
             atomic_write_model(self.settings.media_usage_path, updated)
             return updated
+
+    # -----------------------------------------------------------------------
+    # Reference Style Profiles
+    # -----------------------------------------------------------------------
+
+    def reference_profile_path(self, profile_id: str) -> Path:
+        validate_safe_id(profile_id)
+        return self.settings.references_dir / f"{profile_id}.json"
+
+    def get_reference_profile(self, profile_id: str) -> ReferenceStyleProfile | None:
+        path = self.reference_profile_path(profile_id)
+        if not path.exists():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return ReferenceStyleProfile.model_validate(raw)
+        except (OSError, json.JSONDecodeError, ValidationError) as exc:
+            logger.warning("Failed to load reference profile %s: %s", profile_id, exc)
+            return None
+
+    def save_reference_profile(self, profile: ReferenceStyleProfile) -> Path:
+        dest = self.reference_profile_path(profile.profile_id)
+        atomic_write_model(dest, profile)
+        return dest
+
+    def list_reference_profiles(self) -> list[ReferenceStyleProfile]:
+        profiles: list[ReferenceStyleProfile] = []
+        for path in self.settings.references_dir.glob("*.json"):
+            profile = self.get_reference_profile(path.stem)
+            if profile is not None:
+                profiles.append(profile)
+        profiles.sort(key=lambda p: p.created_at, reverse=True)
+        return profiles

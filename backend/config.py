@@ -181,6 +181,10 @@ class Settings(BaseSettings):
         return self.data_path / "jobs"
 
     @property
+    def references_dir(self) -> Path:
+        return self.data_path / "references"
+
+    @property
     def outputs_dir(self) -> Path:
         return self.data_path / "outputs"
 
@@ -200,6 +204,7 @@ class Settings(BaseSettings):
             self.thumbnails_dir,
             self.jobs_dir,
             self.outputs_dir,
+            self.references_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
 

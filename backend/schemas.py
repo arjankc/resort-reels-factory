@@ -874,3 +874,51 @@ class LibraryStats(BaseModel):
     indexed_bytes: int = 0
     active_scan_jobs: int = 0
     editorial_tags: list[str] = Field(default_factory=lambda: list(EDITORIAL_TAGS))
+
+# ---------------------------------------------------------------------------
+# Reference Reel Models
+# ---------------------------------------------------------------------------
+
+class ReferenceShotProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shot_index: int = Field(ge=0)
+    start_time_sec: float = Field(ge=0.0)
+    duration_sec: float = Field(gt=0.0)
+    shot_type: str = Field(max_length=64)
+    camera_movement: CameraMotionDraft
+    transition_in: TransitionType
+    visual_composition: str = Field(max_length=200)
+    purpose: str = Field(max_length=200)
+
+class ReferenceTextOverlayProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start_time_sec: float = Field(ge=0.0)
+    duration_sec: float = Field(gt=0.0)
+    text_placement: TextSafeZone
+    typography_characteristics: str = Field(max_length=200)
+    content_purpose: str = Field(max_length=200)
+
+class ReferenceStyleProfile(BaseModel):
+    """Reusable description of the editing language extracted from a reference reel."""
+    model_config = ConfigDict(extra="forbid")
+    profile_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=160)
+    original_video_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    duration_sec: float = Field(gt=0.0)
+    aspect_ratio: float = Field(gt=0.0)
+    
+    # Analyzed characteristics
+    creative_direction: str = Field(max_length=500)
+    intended_audience: str = Field(max_length=500)
+    pacing: str = Field(max_length=200)
+    color_and_mood: str = Field(max_length=200)
+    music_characteristics: str = Field(max_length=200)
+    beat_and_cut_alignment: str = Field(max_length=200)
+    hook_structure: str = Field(max_length=200)
+    story_progression: str = Field(max_length=500)
+    closing_sequence: str = Field(max_length=200)
+    call_to_action_treatment: str = Field(max_length=200)
+    
+    shots: list[ReferenceShotProfile] = Field(default_factory=list)
+    text_overlays: list[ReferenceTextOverlayProfile] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
