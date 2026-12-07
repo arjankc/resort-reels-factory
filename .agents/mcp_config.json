@@ -10,6 +10,10 @@
     "playwright": {
       "command": "npx",
       "args": ["-y", "@playwright/mcp@0.0.86", "--isolated"]
+    },
+    "resort-reels": {
+      "command": "C:/Repos/Reels Factory/backend/.venv/Scripts/python.exe",
+      "args": ["C:/Repos/Reels Factory/backend/mcp_server.py"]
     }
   }
 }
