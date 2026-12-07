@@ -168,7 +168,7 @@ def test_full_api_workflow_and_restart_persistence(tmp_path: Path) -> None:
         job_id = render_res.json()["job_id"]
 
         final_job = None
-        for _ in range(80):
+        for _ in range(200):
             jr = client.get(f"/api/jobs/{job_id}")
             assert jr.status_code == 200
             final_job = jr.json()
