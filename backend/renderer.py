@@ -6,7 +6,6 @@ import logging
 import os
 import subprocess
 import tempfile
-import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -23,28 +22,26 @@ from backend.schemas import (
     overlap_ratio_for_transition,
 )
 from backend.services.edl_service import validate_edl_against_clips
+from backend.services.overlay_style import (
+    DEFAULT_FONT_CANDIDATES,
+    build_hospitality_drawtext,
+    drawtext_base_y,
+    wrap_overlay_text,
+)
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_FONT_CANDIDATES = (
-    # Windows — Impact / Black first for short-form viral punch
-    r"C:\Windows\Fonts\impact.ttf",
-    r"C:\Windows\Fonts\ariblk.ttf",
-    r"C:\Windows\Fonts\seguisb.ttf",
-    r"C:\Windows\Fonts\arialbd.ttf",
-    r"C:\Windows\Fonts\segoeuib.ttf",
-    r"C:\Windows\Fonts\calibrib.ttf",
-    r"C:\Windows\Fonts\arial.ttf",
-    # Linux
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-    # macOS
-    "/System/Library/Fonts/Supplemental/Impact.ttf",
-    "/Library/Fonts/Impact.ttf",
-    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-    "/Library/Fonts/Arial Bold.ttf",
-)
+# Re-export for existing tests / callers
+__all__ = [
+    "DEFAULT_FONT_CANDIDATES",
+    "RenderError",
+    "RendererCapabilities",
+    "ReelRenderer",
+    "check_renderer_capabilities",
+    "escape_ffmpeg_filter_path",
+    "resolve_font_file",
+    "wrap_overlay_text",
+]
 
 # xfade names for overlap-style creative transitions
 XFADE_BY_TRANSITION = {
@@ -86,7 +83,7 @@ class RendererCapabilities:
 
 
 def resolve_font_file(settings: Settings) -> str | None:
-    """Resolve configured or system bold sans-serif font path for drawtext."""
+    """Resolve configured or hospitality editorial system font for drawtext."""
     if settings.font_file.strip():
         custom = Path(settings.font_file.strip())
         if custom.is_file():
@@ -148,79 +145,6 @@ def check_renderer_capabilities(settings: Settings | None = None) -> RendererCap
     )
 
 
-def wrap_overlay_text(text: str, max_chars_per_line: int = 18) -> str:
-    """Wrap UTF-8 overlay text for viral 9:16 cards; short lines, ALL CAPS punch.
-
-    Avoid orphan last words (e.g. "NATURE, AT YOUR" / "PACE") on short brand lines.
-    """
-    cleaned = text.strip()
-    if not cleaned:
-        return ""
-    # Short hospitality hooks read better in caps on vertical video
-    if len(cleaned) <= 48:
-        cleaned = cleaned.upper()
-
-    words = cleaned.replace("\n", " ").split()
-    # Keep short phrases on one line when they fit a slightly wider card
-    if len(words) <= 5 and len(cleaned) <= max(max_chars_per_line + 6, 24):
-        return cleaned
-
-    # Balanced two-line split near the midpoint for mid-length hooks
-    if 3 <= len(words) <= 7 and len(cleaned) <= 42:
-        mid = len(cleaned) / 2.0
-        best_idx = None
-        best_dist = 1e9
-        cursor = 0
-        for i, word in enumerate(words[:-1]):
-            cursor += len(word)
-            # space after word
-            gap_at = cursor
-            cursor += 1
-            dist = abs(gap_at - mid)
-            # Prefer breaks after commas
-            bonus = -1.5 if word.endswith(",") else 0.0
-            score = dist + bonus
-            if score < best_dist:
-                best_dist = score
-                best_idx = i
-        if best_idx is not None:
-            left = " ".join(words[: best_idx + 1]).strip()
-            right = " ".join(words[best_idx + 1 :]).strip()
-            if left and right and len(right.split()) >= 2:
-                return f"{left}\n{right}"
-
-    wrapped_lines: list[str] = []
-    for paragraph in cleaned.splitlines():
-        para = paragraph.strip()
-        if not para:
-            continue
-        lines = textwrap.wrap(
-            para,
-            width=max_chars_per_line,
-            break_long_words=True,
-            break_on_hyphens=True,
-        )
-        # If wrap left a single orphan word on the last line, pull it up when possible
-        if len(lines) >= 2 and len(lines[-1].split()) == 1 and len(lines[-2]) + 1 + len(lines[-1]) <= max_chars_per_line + 4:
-            lines[-2] = f"{lines[-2]} {lines[-1]}"
-            lines.pop()
-        wrapped_lines.extend(lines or [para])
-    return "\n".join(wrapped_lines)
-
-
-def _overlay_fontsize(wrapped: str) -> int:
-    """Scale overlay type for short punchy vs longer cards."""
-    lines = [ln for ln in wrapped.splitlines() if ln.strip()]
-    chars = sum(len(ln) for ln in lines)
-    if len(lines) <= 1 and chars <= 12:
-        return 96
-    if len(lines) <= 2 and chars <= 28:
-        return 84
-    if len(lines) <= 3:
-        return 72
-    return 64
-
-
 def escape_ffmpeg_filter_path(path: Path) -> str:
     """Escape a filesystem path safely for FFmpeg filter_complex option values (including Windows drive colons)."""
     posix = path.resolve().as_posix()
@@ -228,13 +152,8 @@ def escape_ffmpeg_filter_path(path: Path) -> str:
 
 
 def _drawtext_y_expr(position: str) -> str:
-    """Platform-safe Y for IG/TikTok chrome: mid-band bottom (~70%), padded top (~12%)."""
-    if position == "top":
-        return "h*0.12"
-    if position == "bottom":
-        # ~70% down the frame — above typical Reels/TikTok UI chrome
-        return "h*0.70-text_h/2"
-    return "(h-text_h)/2"
+    """Static Y band (tests / callers); motion uses overlay_style.drawtext_y_expr."""
+    return drawtext_base_y(position)
 
 
 def _crop_xy_for_safe_zone(text_safe_zone: str, out_w: int, out_h: int) -> str:
@@ -435,16 +354,15 @@ class ReelRenderer:
                         txt_path = work_dir / f"text_{idx:02d}.txt"
                         txt_path.write_text(wrapped, encoding="utf-8")
                         escaped_txt = escape_ffmpeg_filter_path(txt_path)
-                        font_opt = f"fontfile='{escape_ffmpeg_filter_path(Path(caps.font_path))}':" if caps.font_path else ""
-                        y_expr = _drawtext_y_expr(seg.text_position)
-                        fontsize = _overlay_fontsize(wrapped)
                         filters.append(
-                            f"drawtext={font_opt}textfile='{escaped_txt}':reload=0:"
-                            f"fontsize={fontsize}:fontcolor=white:"
-                            f"borderw=10:bordercolor=black@0.95:"
-                            f"shadowx=3:shadowy=5:shadowcolor=black@0.75:line_spacing=14:"
-                            f"box=1:boxcolor=black@0.25:boxborderw=18:"
-                            f"x=(w-text_w)/2:y={y_expr}"
+                            build_hospitality_drawtext(
+                                font_path=caps.font_path,
+                                textfile_escaped=escaped_txt,
+                                position=seg.text_position,
+                                wrapped=wrapped,
+                                seg_dur=seg_dur,
+                                escape_font_path=escape_ffmpeg_filter_path,
+                            )
                         )
 
                 filters.append("settb=AVTB")

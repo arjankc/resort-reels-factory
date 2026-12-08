@@ -81,9 +81,9 @@ export function SettingsModal({ open, settings, health, onClose }: SettingsModal
             <div className="flex justify-between text-zinc-400">
               <span>Daily Gemini Budget (Warning / Stop)</span>
               <span className="font-mono text-zinc-200">
-                ${(settings?.gemini_daily_budget_usd ?? 5).toFixed(2)} ($
-                {(settings?.gemini_budget_warning_usd ?? 4).toFixed(2)} / $
-                {(settings?.gemini_budget_stop_usd ?? 5).toFixed(2)})
+                ${(settings?.gemini_daily_budget_usd ?? 25).toFixed(2)} ($
+                {(settings?.gemini_budget_warning_usd ?? 20).toFixed(2)} / $
+                {(settings?.gemini_budget_stop_usd ?? 25).toFixed(2)})
               </span>
             </div>
             <div className="flex justify-between text-zinc-400">

@@ -44,7 +44,7 @@ If no profile exists, use **neutral hospitality defaults**.
 
 Respect approved fonts/colors when provided; honor text safe zones and density; do not add logos the user did not supply.
 
-App defaults today: Impact-style viral overlays via `FONT_FILE` / renderer — brand profiles may recommend overrides later without forking the renderer.
+App defaults today: hospitality editorial overlays (Segoe/Georgia-first, soft stroke, fade/slide-in) via `FONT_FILE` / `overlay_style` + renderer — brand profiles may recommend overrides later without forking the renderer.
 
 ## Output
 

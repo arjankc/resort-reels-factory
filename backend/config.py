@@ -38,9 +38,9 @@ class Settings(BaseSettings):
     # Gemini
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_MODEL")
-    gemini_daily_budget_usd: float = Field(default=5.00, alias="GEMINI_DAILY_BUDGET_USD", ge=0.0)
-    gemini_budget_warning_usd: float = Field(default=4.00, alias="GEMINI_BUDGET_WARNING_USD", ge=0.0)
-    gemini_budget_stop_usd: float = Field(default=5.00, alias="GEMINI_BUDGET_STOP_USD", ge=0.0)
+    gemini_daily_budget_usd: float = Field(default=25.00, alias="GEMINI_DAILY_BUDGET_USD", ge=0.0)
+    gemini_budget_warning_usd: float = Field(default=20.00, alias="GEMINI_BUDGET_WARNING_USD", ge=0.0)
+    gemini_budget_stop_usd: float = Field(default=25.00, alias="GEMINI_BUDGET_STOP_USD", ge=0.0)
     gemini_input_cost_per_1m_usd: float | None = Field(default=None, alias="GEMINI_INPUT_COST_PER_1M_USD")
     gemini_output_cost_per_1m_usd: float | None = Field(default=None, alias="GEMINI_OUTPUT_COST_PER_1M_USD")
     app_timezone: str = Field(default="Asia/Kathmandu", alias="APP_TIMEZONE")

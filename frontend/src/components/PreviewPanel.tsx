@@ -276,7 +276,7 @@ export function PreviewPanel({
                       currentSeg.text_position,
                     )}`}
                   >
-                    <span className="rounded px-2 py-1 text-sm font-bold leading-tight text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                    <span className="rounded px-2.5 py-1.5 text-[13px] font-semibold leading-snug tracking-wide text-white/95 shadow-[0_2px_10px_rgba(0,0,0,0.45)] bg-black/20 [font-family:'Segoe_UI',Georgia,serif]">
                       {currentSeg.overlay_text}
                     </span>
                   </div>

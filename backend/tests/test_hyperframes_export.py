@@ -101,6 +101,12 @@ def test_build_html_maps_segments_trims_and_9x16() -> None:
     assert 'data-media-start="2.25"' in doc
     assert 'data-fade-in="0.2"' in doc  # fade transition on seg-2
     assert "saturate(1.25)" in doc  # warm_grade
+    assert "overlayEnter" in doc  # hospitality text enter motion
+    assert "Georgia" in doc or "Segoe UI" in doc
+    assert doc.count('data-track-index="1"') == 2
+    assert 'class="clip overlay"' in doc
+    # Overlay sections carry fade windows matching FFmpeg motion
+    assert doc.count("data-fade-in=") >= 3  # 2 overlays + optional video fade
 
 
 def test_image_segment_emits_img_not_video() -> None:

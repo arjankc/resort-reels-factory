@@ -13,6 +13,14 @@ from pathlib import Path
 
 from backend.config import Settings
 from backend.schemas import ClipManifest, EditDecisionList, TextSafeZone
+from backend.services.overlay_style import (
+    OVERLAY_CSS_FONT_SIZE_PX,
+    OVERLAY_CSS_FONT_STACK,
+    OVERLAY_CSS_HOOK_SIZE_PX,
+    OVERLAY_FADE_IN_SEC,
+    overlay_fade_windows,
+    wrap_overlay_text,
+)
 
 COMPOSITION_WIDTH = 1080
 COMPOSITION_HEIGHT = 1920
@@ -133,10 +141,11 @@ def build_hyperframes_html(
     ></video>"""
             )
 
-        text = (seg.overlay_text or "").strip()
+        text = wrap_overlay_text(seg.overlay_text or "")
         if text and not edl.karaoke_enabled:
             top = _overlay_top_pct(seg.text_position)
-            escaped = html.escape(text)
+            escaped = html.escape(text).replace("\n", "<br />")
+            fade_in, fade_out = overlay_fade_windows(slot)
             overlay_blocks.append(
                 f"""    <section
       id="{html.escape(overlay_id, quote=True)}"
@@ -144,6 +153,8 @@ def build_hyperframes_html(
       data-start="{start_s}"
       data-duration="{slot_s}"
       data-track-index="1"
+      data-fade-in="{fade_in}"
+      data-fade-out="{fade_out}"
       style="top: {top};"
     >
       <span class="overlay-text">{escaped}</span>
@@ -214,27 +225,44 @@ def build_hyperframes_html(
       z-index: 0;
     }}
     .overlay {{
-      inset: auto 4.5%;
+      inset: auto 6%;
       height: auto;
       z-index: 2;
       pointer-events: none;
       transform: translateY(-50%);
+      animation: overlayEnter {OVERLAY_FADE_IN_SEC}s ease-out both;
+    }}
+    @keyframes overlayEnter {{
+      from {{
+        opacity: 0;
+        transform: translateY(calc(-50% + 18px));
+      }}
+      to {{
+        opacity: 1;
+        transform: translateY(-50%);
+      }}
     }}
     .overlay-text {{
       display: inline-block;
       max-width: 100%;
-      padding: 0.35em 0.55em;
-      font-family: "Segoe UI", system-ui, sans-serif;
-      font-size: 52px;
-      font-weight: 700;
-      line-height: 1.15;
+      padding: 0.4em 0.7em;
+      font-family: {OVERLAY_CSS_FONT_STACK};
+      font-size: {OVERLAY_CSS_FONT_SIZE_PX}px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      line-height: 1.2;
       text-align: center;
-      color: #fff;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+      color: rgba(255, 255, 255, 0.96);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55), 0 0 1px rgba(0, 0, 0, 0.4);
+      background: rgba(0, 0, 0, 0.16);
+      border-radius: 4px;
+      white-space: pre-line;
     }}
     .hook-text {{
-      font-size: 44px;
-      color: #fde68a;
+      font-size: {OVERLAY_CSS_HOOK_SIZE_PX}px;
+      font-weight: 500;
+      color: #f5e6c8;
+      background: rgba(0, 0, 0, 0.12);
     }}
   </style>
 </head>

@@ -36,7 +36,7 @@ def _audio(
 def test_wrap_keeps_short_brand_line_on_one_line() -> None:
     wrapped = wrap_overlay_text("Nature, at your pace")
     assert "\n" not in wrapped
-    assert wrapped == "NATURE, AT YOUR PACE"
+    assert wrapped == "Nature, at your pace"
 
 
 def test_wrap_avoids_single_word_orphan() -> None:
