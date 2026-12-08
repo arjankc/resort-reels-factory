@@ -158,8 +158,8 @@ export const api = {
     );
   },
   async generateEdl(payload: {
-    clip_hashes: string[];
-    audio_hash: string;
+    clip_hashes?: string[];
+    audio_hash?: string | null;
     vibe: string;
     target_duration: 15 | 30;
     provider?: ProviderId;
@@ -167,6 +167,7 @@ export const api = {
     brand_id?: string | null;
     avoid_clip_hashes?: string[];
     auto_select_clips?: boolean;
+    auto_select_audio?: boolean;
   }): Promise<GenerateEDLResponse> {
     return handleJson(
       await fetch('/api/generate-edl', {

@@ -593,7 +593,8 @@ class GenerateEDLRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     clip_hashes: list[str] = Field(default_factory=list)
-    audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    # Optional when auto_select_audio is true (picks least-used bed via audio_curator).
+    audio_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     audio_start_sec: float | None = None
     vibe: str = Field(min_length=1, max_length=120)
     target_duration: Literal[15, 30] = 15
@@ -604,11 +605,15 @@ class GenerateEDLRequest(BaseModel):
     avoid_clip_hashes: list[str] = Field(default_factory=list, max_length=200)
     # When true and clip_hashes is empty, server shortlists from the library cache
     auto_select_clips: bool = False
+    # When true and audio_hash is omitted, server picks a fresh music bed
+    auto_select_audio: bool = False
 
     @model_validator(mode="after")
     def require_clips_or_auto_select(self) -> GenerateEDLRequest:
         if not self.clip_hashes and not self.auto_select_clips:
             raise ValueError("clip_hashes must be non-empty unless auto_select_clips is true")
+        if not self.audio_hash and not self.auto_select_audio:
+            raise ValueError("audio_hash is required unless auto_select_audio is true")
         return self
 
 

@@ -373,14 +373,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         selected_clip_hashes = [c.clip_hash for c in clips]
 
-        audio = state.cache_store.get_cached_audio(payload.audio_hash)
-        if audio is None or state.cache_store.resolve_audio_file(payload.audio_hash) is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Audio beat map not found for hash {payload.audio_hash}. Upload audio first.",
-            )
+        from backend.services.audio_curator import pick_audio_bed, resolve_audio_start_sec
 
-        from backend.services.audio_curator import resolve_audio_start_sec
+        if payload.auto_select_audio and not payload.audio_hash:
+            tracks = [
+                a
+                for a in state.cache_store.list_cached_audio()
+                if state.cache_store.resolve_audio_file(a.audio_hash) is not None
+            ]
+            audio = pick_audio_bed(
+                tracks,
+                state.cache_store.get_media_usage(),
+                target_duration=payload.target_duration,
+            )
+            if audio is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="No analyzed audio beds available to auto-select. Upload audio first.",
+                )
+        else:
+            audio = state.cache_store.get_cached_audio(payload.audio_hash or "")
+            if audio is None or state.cache_store.resolve_audio_file(payload.audio_hash or "") is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Audio beat map not found for hash {payload.audio_hash}. Upload audio first.",
+                )
 
         audio_start = resolve_audio_start_sec(
             audio,

@@ -61,6 +61,13 @@ def test_request_requires_hashes_or_auto_flag() -> None:
             vibe="POV: Hidden Luxury Escape",
             auto_select_clips=False,
         )
+    with pytest.raises(ValidationError):
+        GenerateEDLRequest(
+            clip_hashes=["a" * 64],
+            audio_hash=None,
+            vibe="POV: Hidden Luxury Escape",
+            auto_select_audio=False,
+        )
     ok = GenerateEDLRequest(
         clip_hashes=[],
         audio_hash="b" * 64,
@@ -68,6 +75,13 @@ def test_request_requires_hashes_or_auto_flag() -> None:
         auto_select_clips=True,
     )
     assert ok.auto_select_clips is True
+    auto_audio = GenerateEDLRequest(
+        clip_hashes=["a" * 64],
+        audio_hash=None,
+        vibe="POV: Hidden Luxury Escape",
+        auto_select_audio=True,
+    )
+    assert auto_audio.auto_select_audio is True
 
 
 def test_auto_select_generate_returns_pool(tmp_path: Path) -> None:

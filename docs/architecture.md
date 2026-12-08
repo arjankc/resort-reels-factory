@@ -45,6 +45,11 @@ flowchart LR
 - `ollama`: Extracts 3 keyframes (`10%`, `50%`, `90%`) via FFmpeg and sends them to `/api/chat` on `OLLAMA_BASE_URL` (localhost or Colab Cloudflare tunnel) with JSON schema `format`. Verifies server and model availability upfront without silent fallback. Colab setup: `notebooks/colab_ollama_tunnel.ipynb`.
 - `offline_template`: Zero network or LLM calls. Uses cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDL templates with smart scene remapping. Supports manual tagging for unanalyzed footage.
 
+### 3b. Programmatic overlay craft
+- Every generate-edl path runs `sanitize_story_copy` then `overlay_craft` so taxonomy labels, literal scene nouns, and signage collisions are fixed in code — not by hand-edited EDLs.
+- `auto_select_clips` / `auto_select_audio` let clients omit hashes; music uses usage-aware `pick_audio_bed`.
+- See `docs/overlay-craft.md` and `scripts/produce_reel.py`.
+
 ### 4. Local Beat Synchronization
 - `backend/audio_offline.py` runs locally regardless of provider using `librosa` and `soundfile`.
 - Separates raw `beat_timestamps` from musically spaced `cut_timestamps` and detects `drop_timestamp` from onset/RMS energy peaks.

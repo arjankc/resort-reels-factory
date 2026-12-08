@@ -31,8 +31,10 @@ If no profile exists, use **neutral hospitality defaults**.
 - No invented amenities, prices, awards, or offers
 - Concise, natural language — avoid generic AI promo fluff
 - Moderate hashtags; match vibe / brand campaign tone
-- Overlays: 2–5 words; never taxonomy tags alone
+- Overlays: 2–5 words; never taxonomy tags alone; never literal scene labels (`Floral doorway`, `Stage glow`)
+- Empty overlay when the frame already has readable signage / welcome boards (enforced in `overlay_craft`)
 - Prefer brand `prefer_vocabulary`; never use `avoid_phrases`
+- Engagement décor: use campaign **Treebones: Engagement & Celebration Décor**; couple names only when present in analysis notes — see `docs/overlay-craft.md`
 
 ## Treebones (when pack present)
 

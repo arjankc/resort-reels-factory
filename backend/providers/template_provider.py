@@ -35,6 +35,7 @@ from backend.services.edl_service import (
     clamp_segment_to_clip,
     grounded_overlay_for_clip,
     resolve_creative_direction,
+    sanitize_story_copy,
 )
 from backend.services.media_usage import usage_penalty
 
@@ -397,15 +398,24 @@ class TemplateProvider(AIProvider):
         notes = check_vibe_scene_notes(clips, norm_vibe) + extra_notes
         edl_id = f"edl_{uuid4().hex[:12]}"
 
+        segments, hook_caption, social_caption, hashtags = sanitize_story_copy(
+            segments=segments,
+            hook_caption=str(vibe_cfg.get("hook_caption") or ""),
+            social_post_caption=str(vibe_cfg.get("social_caption") or ""),
+            hashtags=list(vibe_cfg.get("hashtags") or []),
+            clips=clips,
+            vibe_cfg=vibe_cfg,
+        )
+
         return EditDecisionList(
             edl_id=edl_id,
             template_name=template_name,
             target_vibe=norm_vibe,
             target_duration_sec=target_duration,
             total_duration_sec=calculate_edl_duration(segments),
-            hook_caption=str(vibe_cfg.get("hook_caption") or ""),
-            social_post_caption=str(vibe_cfg.get("social_caption") or ""),
-            hashtags=list(vibe_cfg.get("hashtags") or []),
+            hook_caption=hook_caption,
+            social_post_caption=social_caption,
+            hashtags=hashtags,
             segments=segments,
             audio_hash=audio.audio_hash,
             audio_start_sec=start_sec,

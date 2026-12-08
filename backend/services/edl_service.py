@@ -210,9 +210,13 @@ def _taxonomy_forbidden_keys(clips: list[ClipManifest]) -> frozenset[str]:
 
 def is_weak_overlay_text(text: str, *, forbidden: frozenset[str]) -> bool:
     """True when overlay is empty of story value (taxonomy / one-word mood tag)."""
+    from backend.services.overlay_craft import is_literal_scene_label
+
     cleaned = text.strip()
     if not cleaned:
         return False  # empty filler overlays are intentional
+    if is_literal_scene_label(cleaned):
+        return True
     key = _normalize_overlay_key(cleaned)
     if not key:
         return True
@@ -347,6 +351,14 @@ def sanitize_story_copy(
     vibe_cfg: dict,
 ) -> tuple[list[EDLSegment], str, str, list[str]]:
     """Replace taxonomy/one-word overlays and weak hooks with vibe-native story phrases."""
+    from backend.services.overlay_craft import (
+        apply_overlay_craft,
+        clip_has_on_frame_text,
+        extract_named_subjects,
+        library_looks_like_engagement,
+        vibe_suggests_engagement,
+    )
+
     forbidden = _taxonomy_forbidden_keys(clips)
     avoid_phrases = [str(p) for p in (vibe_cfg.get("avoid_phrases") or []) if str(p).strip()]
     recipe_overlays: list[str] = list(vibe_cfg.get("overlays") or [])
@@ -354,6 +366,8 @@ def sanitize_story_copy(
     fallback_social = str(vibe_cfg.get("social_caption") or social_post_caption)
     fallback_tags = list(vibe_cfg.get("hashtags") or hashtags)
     clips_by_hash = {c.clip_hash: c for c in clips}
+    engagement_mode = vibe_suggests_engagement(vibe_cfg) or library_looks_like_engagement(clips)
+    named_subjects = extract_named_subjects(clips) if engagement_mode else None
 
     phrase_pool = [p for p in recipe_overlays if p.strip()]
     phrase_idx = 0
@@ -361,7 +375,7 @@ def sanitize_story_copy(
     def next_phrase() -> str:
         nonlocal phrase_idx
         if not phrase_pool:
-            return "Stay awhile"
+            return "Celebrate here" if engagement_mode else "Stay awhile"
         phrase = phrase_pool[phrase_idx % len(phrase_pool)]
         phrase_idx += 1
         return phrase
@@ -378,9 +392,16 @@ def sanitize_story_copy(
         recipe_slot = recipe_overlays[idx] if idx < len(recipe_overlays) else None
         clip = clips_by_hash.get(seg.clip_hash)
 
+        # Welcome boards / name plaques already carry readable text.
+        if clip_has_on_frame_text(clip):
+            sanitized.append(seg.model_copy(update={"overlay_text": ""}))
+            continue
+
         if idx == 0:
             # Opener must always carry a punchy story line.
-            if needs_story_fix(overlay) or not overlay:
+            if named_subjects:
+                overlay = named_subjects
+            elif needs_story_fix(overlay) or not overlay:
                 if (
                     recipe_slot
                     and recipe_slot.strip()
@@ -422,12 +443,34 @@ def sanitize_story_copy(
 
         sanitized.append(seg.model_copy(update={"overlay_text": overlay}))
 
+    # Final craft pass: re-home names off signage, kill literal labels, engagement beats.
+    sanitized = apply_overlay_craft(
+        sanitized,
+        clips,
+        phrase_pool=phrase_pool,
+        force_engagement=engagement_mode,
+    )
+    # Opener must not be empty after craft (unless every clip is signage).
+    if sanitized and not sanitized[0].overlay_text.strip():
+        opener_clip = clips_by_hash.get(sanitized[0].clip_hash)
+        if not clip_has_on_frame_text(opener_clip):
+            opener = named_subjects or next_phrase()
+            sanitized[0] = sanitized[0].model_copy(update={"overlay_text": opener})
+        else:
+            for i, seg in enumerate(sanitized):
+                clip = clips_by_hash.get(seg.clip_hash)
+                if clip_has_on_frame_text(clip):
+                    continue
+                fill = named_subjects or next_phrase()
+                sanitized[i] = seg.model_copy(update={"overlay_text": fill})
+                break
+
     hook = hook_caption.strip()
     if (
         is_weak_hook_caption(hook, forbidden=forbidden)
         or _contains_avoid_phrase(hook, avoid_phrases)
     ):
-        hook = fallback_hook
+        hook = named_subjects or fallback_hook
 
     social = social_post_caption.strip()
     if (
