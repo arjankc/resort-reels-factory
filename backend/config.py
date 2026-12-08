@@ -185,6 +185,30 @@ class Settings(BaseSettings):
         return self.data_path / "references"
 
     @property
+    def references_assets_dir(self) -> Path:
+        return self.references_dir / "assets"
+
+    @property
+    def references_thumbnails_dir(self) -> Path:
+        return self.references_dir / "thumbnails"
+
+    @property
+    def references_frames_dir(self) -> Path:
+        return self.references_dir / "frames"
+
+    @property
+    def references_analyses_dir(self) -> Path:
+        return self.references_dir / "analyses"
+
+    @property
+    def references_profiles_dir(self) -> Path:
+        return self.references_dir / "profiles"
+
+    @property
+    def references_projects_dir(self) -> Path:
+        return self.references_dir / "projects"
+
+    @property
     def outputs_dir(self) -> Path:
         return self.data_path / "outputs"
 
@@ -209,6 +233,12 @@ class Settings(BaseSettings):
             self.jobs_dir,
             self.outputs_dir,
             self.references_dir,
+            self.references_assets_dir,
+            self.references_thumbnails_dir,
+            self.references_frames_dir,
+            self.references_analyses_dir,
+            self.references_profiles_dir,
+            self.references_projects_dir,
             self.hyperframes_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)

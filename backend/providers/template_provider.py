@@ -22,6 +22,12 @@ from backend.schemas import (
     is_overlap_transition,
     overlap_duration_for_transition,
     utc_now,
+    ReferenceStyleProfile,
+    ReferenceAsset,
+    ProfileCreativeDirection,
+    ProfileTechnical,
+    ProfilePacing,
+    ReferenceShotProfile,
 )
 from backend.services.edl_service import (
     build_beat_grid,
@@ -104,6 +110,72 @@ class TemplateProvider(AIProvider):
             model=None,
             created_at=utc_now(),
         )
+
+    async def analyze_reference_reel(
+        self,
+        asset: ReferenceAsset,
+        frames: list[Path],
+    ) -> ReferenceStyleProfile:
+        """Offline analysis simply translates existing metadata into a basic style profile."""
+        
+        shot_sequence = []
+        for i, scene in enumerate(asset.scene_timeline):
+            shot_sequence.append(ReferenceShotProfile(
+                shot_index=i,
+                start_seconds=scene.start_seconds,
+                end_seconds=scene.end_seconds,
+                duration_seconds=scene.duration_seconds,
+                shot_type="Unknown",
+                visual_description="Offline analysis block",
+                editorial_role="B-roll",
+                transition_in="cut",
+                transition_out="cut",
+                confidence=0.1
+            ))
+            
+        return ReferenceStyleProfile(
+            profile_id=f"prof_{asset.reference_id}",
+            reference_id=asset.reference_id,
+            name=f"{asset.original_filename} (Offline)",
+            summary="Basic offline structural analysis based on ffmpeg scene detection.",
+            creative_direction=ProfileCreativeDirection(
+                mood="Unknown",
+                energy="Unknown",
+                visual_style="Unknown",
+                story_structure="Linear",
+                hook_type="Unknown",
+                ending_type="Unknown"
+            ),
+            technical=ProfileTechnical(
+                duration_seconds=asset.duration_seconds,
+                width=asset.width,
+                height=asset.height,
+                frame_rate=asset.frame_rate
+            ),
+            pacing=ProfilePacing(
+                average_shot_duration=asset.duration_seconds / len(shot_sequence) if shot_sequence else asset.duration_seconds,
+                minimum_shot_duration=min([s.duration_seconds for s in shot_sequence]) if shot_sequence else asset.duration_seconds,
+                maximum_shot_duration=max([s.duration_seconds for s in shot_sequence]) if shot_sequence else asset.duration_seconds,
+                cut_density="Medium"
+            ),
+            shot_sequence=shot_sequence,
+            limitations=["No visual AI analysis performed in offline mode."]
+        )
+
+    async def direct_reference_reel(
+        self,
+        profile: ReferenceStyleProfile,
+        assignments: list[Any],  # Avoid importing ShotAssignment here if not needed or we can import it
+        clips: list[ClipManifest],
+        audio: AudioBeatMap | None,
+        objective: str,
+        target_duration: int,
+        *,
+        brand_id: str | None = None,
+        opening_text: str | None = None,
+        closing_message: str | None = None,
+    ) -> EditDecisionList:
+        raise NotImplementedError("Template provider does not support Reference EDL generation yet.")
 
     async def analyze_audio(
         self,
@@ -344,3 +416,69 @@ class TemplateProvider(AIProvider):
             model=None,
             created_at=utc_now(),
         )
+
+    async def analyze_reference_reel(
+        self,
+        asset: ReferenceAsset,
+        frames: list[Path],
+    ) -> ReferenceStyleProfile:
+        """Offline analysis simply translates existing metadata into a basic style profile."""
+        
+        shot_sequence = []
+        for i, scene in enumerate(asset.scene_timeline):
+            shot_sequence.append(ReferenceShotProfile(
+                shot_index=i,
+                start_seconds=scene.start_seconds,
+                end_seconds=scene.end_seconds,
+                duration_seconds=scene.duration_seconds,
+                shot_type="Unknown",
+                visual_description="Offline analysis block",
+                editorial_role="B-roll",
+                transition_in="cut",
+                transition_out="cut",
+                confidence=0.1
+            ))
+            
+        return ReferenceStyleProfile(
+            profile_id=f"prof_{asset.reference_id}",
+            reference_id=asset.reference_id,
+            name=f"{asset.original_filename} (Offline)",
+            summary="Basic offline structural analysis based on ffmpeg scene detection.",
+            creative_direction=ProfileCreativeDirection(
+                mood="Unknown",
+                energy="Unknown",
+                visual_style="Unknown",
+                story_structure="Linear",
+                hook_type="Unknown",
+                ending_type="Unknown"
+            ),
+            technical=ProfileTechnical(
+                duration_seconds=asset.duration_seconds,
+                width=asset.width,
+                height=asset.height,
+                frame_rate=asset.frame_rate
+            ),
+            pacing=ProfilePacing(
+                average_shot_duration=asset.duration_seconds / len(shot_sequence) if shot_sequence else asset.duration_seconds,
+                minimum_shot_duration=min([s.duration_seconds for s in shot_sequence]) if shot_sequence else asset.duration_seconds,
+                maximum_shot_duration=max([s.duration_seconds for s in shot_sequence]) if shot_sequence else asset.duration_seconds,
+                cut_density="Medium"
+            ),
+            shot_sequence=shot_sequence,
+            limitations=["No visual AI analysis performed in offline mode."]
+        )
+
+    async def direct_reference_reel(
+        self,
+        profile: ReferenceStyleProfile,
+        assignments: list[Any],  # Avoid importing ShotAssignment here if not needed or we can import it
+        clips: list[ClipManifest],
+        audio: AudioBeatMap | None,
+        objective: str,
+        target_duration: int,
+        *,
+        brand_id: str | None = None,
+        opening_text: str | None = None,
+        closing_message: str | None = None,
+    ) -> EditDecisionList:
+        raise NotImplementedError("Template provider does not support Reference EDL generation yet.")

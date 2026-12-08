@@ -23,6 +23,14 @@ export function RenderHistoryPanel({ library, isLoading }: RenderHistoryPanelPro
   const jobs = library?.jobs ?? [];
   const outputs = library?.outputs ?? [];
 
+  // Jobs already expose downloads for completed renders — only list orphan MP4s here.
+  const jobEdlIds = new Set(
+    jobs
+      .filter((j) => j.status === 'completed' && (j.output_url || j.output_filename))
+      .map((j) => j.edl_id),
+  );
+  const orphanOutputs = outputs.filter((o) => !jobEdlIds.has(o.edl_id));
+
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <header>
@@ -32,7 +40,7 @@ export function RenderHistoryPanel({ library, isLoading }: RenderHistoryPanelPro
 
       {isLoading ? (
         <p className="text-sm text-zinc-500">Loading render history…</p>
-      ) : jobs.length === 0 && outputs.length === 0 ? (
+      ) : jobs.length === 0 && orphanOutputs.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-800 px-6 py-12 text-center text-sm text-zinc-500">
           No renders yet. Complete a storyboard in Studio and export an MP4.
         </div>
@@ -66,11 +74,11 @@ export function RenderHistoryPanel({ library, isLoading }: RenderHistoryPanelPro
             </ul>
           </section>
 
-          {outputs.length > 0 && (
+          {orphanOutputs.length > 0 && (
             <section className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Outputs</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Other outputs</h3>
               <ul className="divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-900/40">
-                {outputs.map((o) => (
+                {orphanOutputs.map((o) => (
                   <li key={o.filename} className="flex items-center justify-between px-4 py-2.5 text-sm">
                     <span className="text-zinc-200">{o.filename}</span>
                     <a href={`${o.url}?download=1`} className="text-xs text-sky-300 hover:underline">

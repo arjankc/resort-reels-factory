@@ -170,6 +170,8 @@ export interface EditDecisionList {
   audio_start_sec?: number;
   is_saved_template: boolean;
   notes: string[];
+  reference_profile_id?: string | null;
+  reference_project_id?: string | null;
   schema_version: number;
   provider: ProviderId;
   model: string | null;
@@ -311,6 +313,8 @@ export interface RenderJobRecord {
   output_url: string | null;
   duration_sec: number | null;
   file_size_bytes: number | null;
+  reference_profile_id?: string | null;
+  reference_project_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -533,4 +537,128 @@ export type AddToStudioResponse =
   | { kind: 'clip'; item: ClipItem }
   | { kind: 'audio'; beat_map: AudioBeatMap; asset_url: string };
 
-export type AppView = 'studio' | 'media-library' | 'templates' | 'render-history' | 'settings';
+export type AppView = 'studio' | 'media-library' | 'templates' | 'render-history' | 'settings' | 'reference-reels';
+
+
+export interface ReferenceExtractedFrame {
+  timestamp_sec: number;
+  file_path: string;
+}
+
+export interface ReferenceSceneSegment {
+  start_seconds: number;
+  end_seconds: number;
+  duration_seconds: number;
+  representative_frame: string | null;
+  detection_method: string;
+  confidence: number | null;
+}
+
+export interface ReferenceAsset {
+  reference_id: string;
+  original_filename: string;
+  stored_filename: string;
+  file_hash: string;
+  file_size: number;
+  duration_seconds: number;
+  width: number;
+  height: number;
+  frame_rate: number;
+  aspect_ratio: number;
+  video_codec: string;
+  audio_codec: string | null;
+  has_audio: boolean;
+  import_timestamp: string;
+  analysis_status: 'pending' | 'analyzing' | 'complete' | 'failed';
+  thumbnail_path: string | null;
+  extracted_frames: ReferenceExtractedFrame[];
+  scene_timeline: ReferenceSceneSegment[];
+  metadata_version: number;
+}
+
+export interface ProfileCreativeDirection {
+  mood: string;
+  energy: string;
+  visual_style: string;
+  story_structure: string;
+  hook_type: string;
+  ending_type: string;
+}
+
+export interface ProfileTechnical {
+  duration_seconds: number;
+  width: number;
+  height: number;
+  frame_rate: number;
+}
+
+export interface ProfilePacing {
+  average_shot_duration: number;
+  minimum_shot_duration: number;
+  maximum_shot_duration: number;
+  cut_density: string;
+}
+
+export interface ReferenceShotProfile {
+  shot_index: number;
+  start_seconds: number;
+  end_seconds: number;
+  duration_seconds: number;
+  shot_type: string;
+  visual_description: string;
+  editorial_role: string;
+  transition_in: string;
+  transition_out: string;
+  estimated_motion?: string | null;
+  text_overlay: boolean;
+  confidence?: number | null;
+}
+
+export interface ReferenceStyleProfile {
+  profile_id: string;
+  reference_id: string;
+  name: string;
+  version: number;
+  summary: string;
+  creative_direction: ProfileCreativeDirection;
+  technical: ProfileTechnical;
+  pacing: ProfilePacing;
+  shot_sequence: ReferenceShotProfile[];
+  transitions: string[];
+  typography: Record<string, any>;
+  colour_profile: Record<string, any>;
+  audio_profile: Record<string, any>;
+  confidence: Record<string, any>;
+  limitations: string[];
+  created_at: string;
+}
+
+export interface ShotMatchScore {
+  clip_hash: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface ShotAssignment {
+  shot_index: number;
+  asset_hash: string | null;
+  source_start_seconds: number | null;
+  source_end_seconds: number | null;
+  crop_mode: string;
+  user_selected: boolean;
+  recommendation_score: number | null;
+  recommendation_reasons: string[];
+  notes: string | null;
+}
+
+export interface ReferenceAssignmentProject {
+  project_id: string;
+  profile_id: string;
+  name: string;
+  assignments: ShotAssignment[];
+  audio_hash: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+

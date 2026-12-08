@@ -27,6 +27,8 @@ from backend.schemas import (
     EditDecisionList,
     MediaType,
     utc_now,
+    ReferenceStyleProfile,
+    ReferenceAsset,
 )
 from backend.services.edl_service import reconcile_edl_draft, resolve_creative_direction
 
@@ -392,6 +394,74 @@ class OllamaProvider(AIProvider):
             model=None,
         )
 
+    async def analyze_reference_reel(
+        self,
+        asset: ReferenceAsset,
+        frames: list[Path],
+    ) -> ReferenceStyleProfile:
+        # Check vision model first
+        health = await self.health_check()
+        if not health.available or self.settings.ollama_vision_model not in health.models:
+            raise ProviderError("ollama", f"Vision model '{self.settings.ollama_vision_model}' not available.")
+            
+        images_b64 = []
+        for f in frames[:10]: # Keep Ollama bounded strictly
+            images_b64.append(base64.b64encode(f.read_bytes()).decode("utf-8"))
+
+        prompt = f"""
+        Analyze these sequential frames from a reference video.
+        Title: {asset.original_filename}
+        Duration: {asset.duration_seconds}s
+        Resolution: {asset.width}x{asset.height}
+        
+        Based on these frames and their scene boundaries, output a detailed, structured JSON profile.
+        Identify the core creative direction (mood, energy, visual style, hook type, ending type, and story structure).
+        For pacing, estimate the cut density.
+        For each major shot you can identify in the sequence, give it a shot type, visual description, editorial role, and expected transitions.
+        Do not invent specifics you cannot see.
+        """
+        
+        payload = {
+            "model": self.settings.ollama_vision_model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": prompt,
+                    "images": images_b64
+                }
+            ],
+            "format": ReferenceStyleProfile.model_json_schema(),
+            "stream": False,
+            "options": {"temperature": 0.4}
+        }
+        
+        try:
+            async with httpx.AsyncClient(timeout=self.settings.ollama_timeout_sec) as client:
+                resp = await client.post(f"{self.settings.ollama_base_url}/api/chat", json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                
+            raw_content = data.get("message", {}).get("content", "")
+            if not raw_content:
+                raise ProviderError("ollama", "Empty analysis response")
+                
+            profile = ReferenceStyleProfile.model_validate_json(raw_content)
+            
+            # Ensure the profile IDs are linked safely
+            profile.reference_id = asset.reference_id
+            if not profile.profile_id or profile.profile_id == "string":
+                import uuid
+                profile.profile_id = f"prof_{uuid.uuid4().hex[:16]}"
+                
+            return profile
+            
+        except httpx.HTTPError as e:
+            raise ProviderError("ollama", f"Network error during reference analysis: {e}")
+        except ValidationError as e:
+            raise ProviderError("ollama", f"Invalid profile schema from Ollama: {e}")
+        except Exception as e:
+            raise ProviderError("ollama", f"Failed to analyze reference reel: {e}")
+
     async def direct_reel(
         self,
         clips: list[ClipManifest],
@@ -546,3 +616,18 @@ class OllamaProvider(AIProvider):
                 model=text_model,
             )
             await self._unload_model(text_model)
+
+    async def direct_reference_reel(
+        self,
+        profile: ReferenceStyleProfile,
+        assignments: list[Any],
+        clips: list[ClipManifest],
+        audio: AudioBeatMap | None,
+        objective: str,
+        target_duration: int,
+        *,
+        brand_id: str | None = None,
+        opening_text: str | None = None,
+        closing_message: str | None = None,
+    ) -> EditDecisionList:
+        raise NotImplementedError("Ollama provider does not support Reference EDL generation yet.")

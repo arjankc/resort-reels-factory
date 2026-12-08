@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from backend.schemas import AudioBeatMap, ClipManifest, EditDecisionList, MediaType, ProviderId
+from backend.schemas import AudioBeatMap, ClipManifest, EditDecisionList, MediaType, ProviderId, ReferenceStyleProfile, ReferenceAsset, ShotAssignment
 
 
 class ProviderError(RuntimeError):
@@ -77,3 +77,27 @@ class AIProvider(ABC):
         avoid_clip_hashes: list[str] | None = None,
     ) -> EditDecisionList:
         """Generate a beat-aligned, validated EditDecisionList."""
+
+    @abstractmethod
+    async def analyze_reference_reel(
+        self,
+        asset: ReferenceAsset,
+        frames: list[Path],
+    ) -> ReferenceStyleProfile:
+        """Analyze extracted frames and metadata from a reference reel to build a style profile."""
+
+    @abstractmethod
+    async def direct_reference_reel(
+        self,
+        profile: ReferenceStyleProfile,
+        assignments: list[ShotAssignment],
+        clips: list[ClipManifest],
+        audio: AudioBeatMap | None,
+        objective: str,
+        target_duration: int,
+        *,
+        brand_id: str | None = None,
+        opening_text: str | None = None,
+        closing_message: str | None = None,
+    ) -> EditDecisionList:
+        """Generate a beat-aligned, validated EditDecisionList based on a reference style."""

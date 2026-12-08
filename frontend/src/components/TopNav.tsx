@@ -33,6 +33,7 @@ const PROVIDER_LABELS: Record<ActiveProviderId, string> = {
 const NAV: { id: AppView; label: string; icon: typeof Clapperboard }[] = [
   { id: 'studio', label: 'Studio', icon: Clapperboard },
   { id: 'media-library', label: 'Media Library', icon: Film },
+  { id: 'reference-reels', label: 'Reference Reels', icon: Film },
   { id: 'templates', label: 'Templates', icon: LayoutTemplate },
   { id: 'render-history', label: 'Render History', icon: History },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -184,10 +185,13 @@ export function TopNav({
           >
             {budgetAlert ? <AlertTriangle className="h-3.5 w-3.5" /> : <Activity className="h-3.5 w-3.5 text-sky-400" />}
             <span>
-              Usage{' '}
-              {usageToday?.estimated_cost_usd !== null && usageToday?.estimated_cost_usd !== undefined
-                ? `(~$${usageToday.estimated_cost_usd.toFixed(2)})`
-                : `(${usageToday?.request_count ?? 0} req)`}
+              {effectiveProvider === 'gemini'
+                ? usageToday?.estimated_cost_usd !== null && usageToday?.estimated_cost_usd !== undefined
+                  ? `Usage (~$${usageToday.estimated_cost_usd.toFixed(2)})`
+                  : `Usage (${usageToday?.request_count ?? 0} req)`
+                : effectiveProvider === 'ollama'
+                  ? `Ollama (${stats?.ollama_requests ?? 0})`
+                  : 'Offline (0 LLM)'}
             </span>
           </button>
         </div>

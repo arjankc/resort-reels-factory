@@ -26,6 +26,8 @@ from backend.schemas import (
     EditDecisionList,
     MediaType,
     utc_now,
+    ReferenceStyleProfile,
+    ReferenceAsset,
 )
 from backend.services.edl_service import reconcile_edl_draft, resolve_creative_direction
 from backend.services.usage_service import GeminiUsageService, extract_sdk_usage
@@ -364,6 +366,176 @@ class GeminiProvider(AIProvider):
             provider="gemini",
             model=None,
         )
+
+    async def direct_reference_reel(
+        self,
+        profile: ReferenceStyleProfile,
+        assignments: list[Any],
+        clips: list[ClipManifest],
+        audio: AudioBeatMap | None,
+        objective: str,
+        target_duration: int,
+        *,
+        brand_id: str | None = None,
+        opening_text: str | None = None,
+        closing_message: str | None = None,
+    ) -> EditDecisionList:
+        self._enforce_budget()
+        client = self._require_client()
+        brand = load_brand(brand_id, self.settings) if brand_id else None
+        brand_section = format_brand_context(brand) if brand else ""
+        
+        clips_payload = [
+            {
+                "clip_hash": c.clip_hash,
+                "filename": c.filename,
+                "duration_sec": c.duration_sec,
+                "scene_tag": c.scene_tag,
+                "mood": c.mood,
+                "visual_summary": c.visual_summary,
+            }
+            for c in clips
+        ]
+        
+        assignments_payload = [
+            {
+                "shot_index": getattr(a, "shot_index", -1),
+                "assigned_clip_hash": getattr(a, "asset_hash", None) or getattr(a, "assigned_clip_hash", None),
+                "source_start_seconds": getattr(a, "source_start_seconds", None),
+                "source_end_seconds": getattr(a, "source_end_seconds", None),
+                "notes": getattr(a, "notes", None)
+            }
+            for a in assignments
+        ]
+        
+        cuts_in_window = [round(c, 2) for c in audio.cut_timestamps if c <= target_duration + 0.5] if audio else []
+        
+        prompt = (
+            f"You are an expert short-form editor adapting a reference video's style to new footage.\n"
+            f"Target output duration: {target_duration} seconds.\n"
+            f"Objective: {objective}\n"
+            f"Opening text suggestion: {opening_text or 'Use your judgment'}\n"
+            f"Closing message suggestion: {closing_message or 'Use your judgment'}\n"
+            f"{brand_section}\n"
+            f"Audio context: cut_timestamps={cuts_in_window}\n\n"
+            f"Reference Style Profile:\n{profile.model_dump_json(indent=2)}\n\n"
+            f"Available Clips:\n{json.dumps(clips_payload, indent=2)}\n\n"
+            f"User Shot Assignments (prioritize assigned_clip_hash for each shot_index):\n{json.dumps(assignments_payload, indent=2)}\n\n"
+            "Constraints:\n"
+            f"1. Total duration should closely align with target {target_duration}s.\n"
+            "2. Follow the 'shot_sequence' defined in the Reference Style Profile as closely as possible.\n"
+            "3. For a given shot_index, if there is a User Shot Assignment with an assigned_clip_hash, YOU MUST USE THAT CLIP. "
+            "If no clip is assigned, select the most appropriate clip from Available Clips based on the reference shot's editorial_role and visual_description.\n"
+            "4. Respect each clip's duration_sec: 0 <= trim_start < trim_end <= duration_sec.\n"
+            "5. If a User Shot Assignment has source_start_seconds and source_end_seconds, prefer those trim values. "
+            "Adjust only if needed to match the reference shot duration or align with an audio cut_timestamp.\n"
+            "6. Keep timings similar to the reference where possible, but adapt if the assigned clip is too short or to hit a music beat.\n"
+            "7. Transitions: cut | fade | fadeblack | zoom_in | zoom_out | slide | wipe | circleopen.\n"
+            "8. Typography: Adapt the 'text_overlay' from the reference to fit the User Objective and Brand Context. Do not copy copyrighted text.\n"
+        )
+        
+        _activity(
+            phase="generate",
+            message=f"Generating reference-inspired EDL...",
+            progress_pct=50,
+            model=self.settings.gemini_model,
+        )
+
+        try:
+            response = await asyncio.to_thread(
+                client.models.generate_content,
+                model=self.settings.gemini_model,
+                contents=[prompt],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_json_schema=_gemini_friendly_schema(EDLDraft),
+                    temperature=0.4,
+                ),
+            )
+        except Exception as exc:
+            raise ProviderError("gemini", f"Gemini reference EDL generation failed: {exc}") from exc
+            
+        if not response.text:
+            raise ProviderError("gemini", "Empty analysis response")
+            
+        draft = EDLDraft.model_validate_json(response.text)
+        
+        return reconcile_edl_draft(
+            draft,
+            clips=clips,
+            audio=audio,
+            vibe="reference_inspired",
+            target_duration=target_duration,
+            provider="gemini",
+            model=self.settings.gemini_model,
+            settings=self.settings,
+            brand_id=brand_id,
+            avoid_clip_hashes=[],
+            audio_start_sec=0.0,
+        )
+
+    async def analyze_reference_reel(
+        self,
+        asset: ReferenceAsset,
+        frames: list[Path],
+    ) -> ReferenceStyleProfile:
+        self._enforce_budget()
+        client = self._require_client()
+        
+        # We upload the sampled frames
+        uploaded_files = []
+        try:
+            for f in frames[:20]: # Keep it bounded so we don't blow up context
+                uploaded = client.files.upload(file=str(f))
+                uploaded_files.append(uploaded)
+            
+            prompt = f"""
+            Analyze these sequential frames from a reference video.
+            Title: {asset.original_filename}
+            Duration: {asset.duration_seconds}s
+            Resolution: {asset.width}x{asset.height}
+            
+            Based on these frames and their scene boundaries, output a detailed, structured JSON profile.
+            Identify the core creative direction (mood, energy, visual style, hook type, ending type, and story structure).
+            For pacing, estimate the cut density.
+            For each major shot you can identify in the sequence, give it a shot type, visual description, editorial role, and expected transitions.
+            Do not invent specifics you cannot see. Keep confidence realistic.
+            """
+            
+            response = await asyncio.to_thread(
+                client.models.generate_content,
+                model=self.settings.gemini_model,
+                contents=uploaded_files + [prompt],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=ReferenceStyleProfile,
+                    temperature=0.4,
+                ),
+            )
+            
+            if not response.text:
+                raise ProviderError("gemini", "Empty analysis response")
+                
+            profile = ReferenceStyleProfile.model_validate_json(response.text)
+            
+            # Ensure the profile IDs are linked safely
+            profile.reference_id = asset.reference_id
+            if not profile.profile_id or profile.profile_id == "string":
+                import uuid
+                profile.profile_id = f"prof_{uuid.uuid4().hex[:16]}"
+                
+            # Log usage
+            self._log_usage("vision", response.usage_metadata)
+            return profile
+            
+        except Exception as e:
+            raise ProviderError("gemini", f"Failed to analyze reference reel: {e}")
+        finally:
+            for uf in uploaded_files:
+                try:
+                    client.files.delete(name=uf.name)
+                except Exception:
+                    pass
 
     async def direct_reel(
         self,

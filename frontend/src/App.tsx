@@ -6,6 +6,7 @@ import { AssetBin } from './components/AssetBin';
 import { AudioWorkspace } from './components/AudioWorkspace';
 import { ClipInspectorModal } from './components/ClipInspectorModal';
 import { MediaLibraryPage } from './components/library/MediaLibraryPage';
+import { ReferenceReelsPage } from './components/references/ReferenceReelsPage';
 import { RenderHistoryPanel } from './components/library/RenderHistoryPanel';
 import { TemplatesPanel } from './components/library/TemplatesPanel';
 import { PreviewPanel } from './components/PreviewPanel';
@@ -85,14 +86,11 @@ export function StudioApp() {
     enabled: usageOpen,
   });
 
-  // Hydrate initial workspace from persistent backend library if empty.
-  // Load clips into the bin but do not auto-select the entire library.
+  // Hydrate audio only — do not dump the entire clip library into the Asset Bin.
+  // Clips enter via Media Library, upload, or post-generate auto-select merge.
   useEffect(() => {
     const lib = libraryQuery.data;
     if (!lib) return;
-    if (clips.length === 0 && lib.clips.length > 0) {
-      setClips(lib.clips);
-    }
     if (!activeAudio && lib.audio_tracks.length > 0) {
       // Prefer a longer, less-reused bed — not always track[0] from 0:00.
       const ranked = [...lib.audio_tracks].sort((a, b) => {
@@ -262,12 +260,14 @@ export function StudioApp() {
   const generateEdlMutation = useMutation({
     mutationFn: () => {
       if (!activeAudio) throw new Error('Upload or select an audio track first');
-      if (clips.length === 0) throw new Error('Add resort clips to the studio (or library) first');
       // Prefer swapping away from clips already on the active storyboard when regenerating
       const avoid = activeEdl
         ? Array.from(new Set(activeEdl.segments.map((s) => s.clip_hash)))
         : [];
       const autoSelect = selectedClipHashes.size === 0;
+      if (!autoSelect && clips.length === 0) {
+        throw new Error('Add resort clips to the studio (or library) first');
+      }
       return api.generateEdl({
         clip_hashes: autoSelect ? [] : Array.from(selectedClipHashes),
         audio_hash: activeAudio.audio_hash,
@@ -288,8 +288,24 @@ export function StudioApp() {
     onSuccess: (res) => {
       setActiveEdl(res.edl);
       if (res.ai_summary) setLastAiSummary(res.ai_summary);
-      if (res.selected_clip_hashes && res.selected_clip_hashes.length > 0) {
-        setSelectedClipHashes(new Set(res.selected_clip_hashes));
+      const shortlist =
+        res.selected_clip_hashes && res.selected_clip_hashes.length > 0
+          ? res.selected_clip_hashes
+          : res.edl.segments.map((s) => s.clip_hash);
+      const uniqueHashes = Array.from(new Set(shortlist));
+      if (uniqueHashes.length > 0) {
+        const libClips = libraryQuery.data?.clips ?? [];
+        const toMerge = libClips.filter((c) => uniqueHashes.includes(c.manifest.clip_hash));
+        if (toMerge.length > 0) {
+          setClips((prev) => {
+            const byHash = new Map(prev.map((c) => [c.manifest.clip_hash, c]));
+            for (const item of toMerge) {
+              byHash.set(item.manifest.clip_hash, item);
+            }
+            return Array.from(byHash.values());
+          });
+        }
+        setSelectedClipHashes(new Set(uniqueHashes));
       }
       invalidateAll();
     },
@@ -359,6 +375,8 @@ export function StudioApp() {
       setSettingsOpen(true);
       return;
     }
+    // Drop completed AI summary when leaving a view; keep live running activity.
+    setLastAiSummary(null);
     setActiveView(view);
   };
 
@@ -507,6 +525,33 @@ export function StudioApp() {
         />
       )}
 
+      {activeView === 'reference-reels' && (
+        <ReferenceReelsPage
+          onEdlGenerated={(edl) => {
+            setActiveEdl(edl);
+            const hashes = Array.from(new Set(edl.segments.map((s) => s.clip_hash)));
+            const libClips = libraryQuery.data?.clips ?? [];
+            const toMerge = libClips.filter((c) => hashes.includes(c.manifest.clip_hash));
+            if (toMerge.length > 0) {
+              mergeClipsIntoStudio(toMerge);
+            } else if (hashes.length > 0) {
+              setSelectedClipHashes(new Set(hashes));
+            }
+            if (edl.audio_hash) {
+              const track = (libraryQuery.data?.audio_tracks ?? []).find(
+                (t) => t.beat_map.audio_hash === edl.audio_hash,
+              );
+              if (track) {
+                setActiveAudio(track.beat_map);
+                setActiveAudioUrl(track.asset_url);
+                setAudioCacheHit(true);
+              }
+            }
+            setActiveView('studio');
+          }}
+        />
+      )}
+
       {activeView === 'render-history' && (
         <RenderHistoryPanel library={libraryQuery.data} isLoading={libraryQuery.isLoading} />
       )}
@@ -559,3 +604,4 @@ export default function App() {
     </QueryClientProvider>
   );
 }
+

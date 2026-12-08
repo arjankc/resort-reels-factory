@@ -240,13 +240,18 @@ describe('Resort Reels Factory Studio UI', () => {
                   asset_url: `/api/media/clips/${CLIP_HASH_1}`,
                   thumbnail_url: `/api/media/thumbnails/${CLIP_HASH_1}`,
                 },
+                {
+                  manifest: { ...mockManifest1, clip_hash: CLIP_HASH_2, filename: 'sunset_dup.mp4' },
+                  asset_url: `/api/media/clips/${CLIP_HASH_2}`,
+                  thumbnail_url: `/api/media/thumbnails/${CLIP_HASH_2}`,
+                },
               ],
               audio_tracks: [{ beat_map: mockAudio, asset_url: `/api/media/audio/${AUDIO_HASH}` }],
               templates: [],
               outputs: [],
               jobs: [],
               stats: {
-                cached_clips: 1,
+                cached_clips: 2,
                 cached_audio: 1,
                 saved_templates: 0,
                 rendered_outputs: 0,
@@ -399,15 +404,16 @@ describe('Resort Reels Factory Studio UI', () => {
     );
   });
 
-  it('hydrates library, switches provider, uploads clip with CACHE HIT badge, edits/reorders EDL, renders & copies caption', async () => {
+  it('hydrates audio only, empty-bin generate, provider usage chip, upload CACHE HIT, edits/reorders EDL, renders', async () => {
     const user = userEvent.setup();
     const writeSpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     renderWithQuery();
 
-    // Hydrates cached clip and audio
-    expect((await screen.findAllByText('pool_morning.mp4')).length).toBeGreaterThanOrEqual(1);
+    // Audio hydrates; full clip library does NOT flood the Asset Bin
     expect(await screen.findByText('tropical_pulse.mp3')).toBeInTheDocument();
     expect(screen.getByText('118 BPM')).toBeInTheDocument();
+    expect(screen.queryByText('pool_morning.mp4')).not.toBeInTheDocument();
+    expect(screen.getByText(/Generate to auto-pick from the library/i)).toBeInTheDocument();
 
     // Provider switch exposes Gemini, Ollama, and Offline Template
     const providerSelect = screen.getByLabelText('Active AI Provider') as HTMLSelectElement;
@@ -415,13 +421,21 @@ describe('Resort Reels Factory Studio UI', () => {
     expect(optionValues).toEqual(['gemini', 'ollama', 'offline_template']);
     await user.selectOptions(providerSelect, 'ollama');
     await waitFor(() => expect(providerSelect).toHaveValue('ollama'));
+    expect(await screen.findByRole('button', { name: /Ollama \(0\)/i })).toBeInTheDocument();
 
-    // Usage & Budget modal displays estimate disclaimer and limitation
-    await user.click(screen.getByRole('button', { name: /usage/i }));
+    // Usage & Budget modal still opens (Gemini ledger detail)
+    await user.click(screen.getByRole('button', { name: /Ollama \(0\)/i }));
     const disclaimers = await screen.findAllByText(/Local Estimate Only/i);
     expect(disclaimers.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/1,200 \/ 180/i)).toBeInTheDocument();
     await user.click(screen.getByLabelText('Close Usage Modal'));
+
+    // Empty bin + audio → Generate auto-select; shortlist merges into bin
+    expect(screen.getByText(/auto-pick from the media library/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
+    expect(await screen.findByDisplayValue('POV: Hidden escape')).toBeInTheDocument();
+    expect((await screen.findAllByText('pool_morning.mp4')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/selected for reel \(2\)/i)).toBeInTheDocument();
 
     // Expand secondary upload, then upload duplicate clip -> CACHE HIT badge
     await user.click(screen.getByRole('button', { name: /direct upload/i }));
@@ -429,15 +443,7 @@ describe('Resort Reels Factory Studio UI', () => {
     const dummyFile = new File(['video-bytes'], 'sunset_dup.mp4', { type: 'video/mp4' });
     await user.upload(fileInput, dummyFile);
     expect((await screen.findAllByText('sunset_dup.mp4')).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('CACHE HIT').length).toBeGreaterThanOrEqual(2);
-
-    // Clear any upload auto-select, then Generate (server auto-shortlist)
-    await user.click(screen.getByRole('button', { name: /^clear$/i }));
-    expect(screen.getByText(/auto-select for this vibe/i)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
-    expect(await screen.findByDisplayValue('POV: Hidden escape')).toBeInTheDocument();
-    // Response syncs shortlist into the AssetBin
-    expect(screen.getByText(/selected for reel \(2\)/i)).toBeInTheDocument();
+    expect(screen.getAllByText('CACHE HIT').length).toBeGreaterThanOrEqual(1);
 
     // Reorder segment 2 up
     await user.click(screen.getByLabelText('Move segment 2 up'));
@@ -472,8 +478,8 @@ describe('Resort Reels Factory Studio UI', () => {
     );
 
     renderWithQuery();
-    expect((await screen.findAllByText('pool_morning.mp4')).length).toBeGreaterThanOrEqual(1);
-    // Empty selection still enables Generate (auto-select)
+    expect(await screen.findByText('tropical_pulse.mp3')).toBeInTheDocument();
+    // Empty bin still enables Generate (auto-select from library)
     await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
     expect(await screen.findByText(/Ollama server is not reachable/i)).toBeInTheDocument();
   });

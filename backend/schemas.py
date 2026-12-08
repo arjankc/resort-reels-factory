@@ -354,6 +354,9 @@ class EditDecisionList(BaseModel):
     audio_start_sec: float = Field(default=0.0, ge=0.0)
     is_saved_template: bool = False
     notes: list[str] = Field(default_factory=list)
+    # Reference Tracking Metadata
+    reference_profile_id: str | None = None
+    reference_project_id: str | None = None
     schema_version: int = Field(default=1, ge=1)
     provider: ProviderId
     model: str | None = None
@@ -470,6 +473,9 @@ class RenderJobRecord(BaseModel):
     output_url: str | None = None
     duration_sec: float | None = None
     file_size_bytes: int | None = None
+    # Reference Tracking Metadata
+    reference_profile_id: str | None = None
+    reference_project_id: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -530,6 +536,21 @@ class ClipUploadItem(BaseModel):
     thumbnail_url: str | None = None
     warnings: list[str] = Field(default_factory=list)
     ai_summary: AiCallSummary | None = None
+
+
+class GenerateReferenceEDLRequest(BaseModel):
+    """Request payload for generating an EDL from a reference assignment project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    target_duration_sec: int = Field(ge=5, le=180)
+    target_aspect_ratio: str = "9:16"
+    objective: str
+    opening_text: str | None = None
+    closing_message: str | None = None
+    brand_id: str | None = None
+    audio_hash: str | None = None
 
 
 class GenerateEDLResponse(BaseModel):
@@ -901,46 +922,129 @@ class LibraryStats(BaseModel):
 # Reference Reel Models
 # ---------------------------------------------------------------------------
 
+class ReferenceExtractedFrame(BaseModel):
+    timestamp_sec: float = Field(ge=0.0)
+    file_path: str
+
+class ReferenceSceneSegment(BaseModel):
+    start_seconds: float = Field(ge=0.0)
+    end_seconds: float = Field(ge=0.0)
+    duration_seconds: float = Field(ge=0.0)
+    representative_frame: str | None = None
+    detection_method: str = "ffmpeg_scene"
+    confidence: float | None = None
+
+class ReferenceAsset(BaseModel):
+    reference_id: str
+    original_filename: str
+    stored_filename: str
+    file_hash: str
+    file_size: int
+    duration_seconds: float
+    width: int
+    height: int
+    frame_rate: float
+    aspect_ratio: float
+    video_codec: str
+    audio_codec: str | None = None
+    has_audio: bool
+    import_timestamp: datetime = Field(default_factory=utc_now)
+    analysis_status: Literal["pending", "analyzing", "complete", "failed"] = "pending"
+    thumbnail_path: str | None = None
+    extracted_frames: list[ReferenceExtractedFrame] = Field(default_factory=list)
+    scene_timeline: list[ReferenceSceneSegment] = Field(default_factory=list)
+    metadata_version: int = 1
+
 class ReferenceShotProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     shot_index: int = Field(ge=0)
-    start_time_sec: float = Field(ge=0.0)
-    duration_sec: float = Field(gt=0.0)
-    shot_type: str = Field(max_length=64)
-    camera_movement: CameraMotionDraft
-    transition_in: TransitionType
-    visual_composition: str = Field(max_length=200)
-    purpose: str = Field(max_length=200)
+    start_seconds: float = Field(ge=0.0)
+    end_seconds: float = Field(ge=0.0)
+    duration_seconds: float = Field(gt=0.0)
+    shot_type: str = Field(max_length=100)
+    visual_description: str = Field(max_length=500)
+    editorial_role: str = Field(max_length=200)
+    transition_in: str = Field(max_length=64)
+    transition_out: str = Field(max_length=64)
+    estimated_motion: str | None = None
+    text_overlay: bool = False
+    confidence: float | None = None
 
 class ReferenceTextOverlayProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     start_time_sec: float = Field(ge=0.0)
     duration_sec: float = Field(gt=0.0)
-    text_placement: TextSafeZone
+    text_placement: str = Field(max_length=100)
     typography_characteristics: str = Field(max_length=200)
     content_purpose: str = Field(max_length=200)
+
+class ProfileCreativeDirection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mood: str
+    energy: str
+    visual_style: str
+    story_structure: str
+    hook_type: str
+    ending_type: str
+
+class ProfileTechnical(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    duration_seconds: float
+    width: int
+    height: int
+    frame_rate: float
+
+class ProfilePacing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    average_shot_duration: float
+    minimum_shot_duration: float
+    maximum_shot_duration: float
+    cut_density: str
 
 class ReferenceStyleProfile(BaseModel):
     """Reusable description of the editing language extracted from a reference reel."""
     model_config = ConfigDict(extra="forbid")
     profile_id: str = Field(min_length=1, max_length=64)
+    reference_id: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=160)
-    original_video_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
-    duration_sec: float = Field(gt=0.0)
-    aspect_ratio: float = Field(gt=0.0)
-    
-    # Analyzed characteristics
-    creative_direction: str = Field(max_length=500)
-    intended_audience: str = Field(max_length=500)
-    pacing: str = Field(max_length=200)
-    color_and_mood: str = Field(max_length=200)
-    music_characteristics: str = Field(max_length=200)
-    beat_and_cut_alignment: str = Field(max_length=200)
-    hook_structure: str = Field(max_length=200)
-    story_progression: str = Field(max_length=500)
-    closing_sequence: str = Field(max_length=200)
-    call_to_action_treatment: str = Field(max_length=200)
-    
-    shots: list[ReferenceShotProfile] = Field(default_factory=list)
-    text_overlays: list[ReferenceTextOverlayProfile] = Field(default_factory=list)
+    version: int = 1
+    summary: str
+    creative_direction: ProfileCreativeDirection
+    technical: ProfileTechnical
+    pacing: ProfilePacing
+    shot_sequence: list[ReferenceShotProfile] = Field(default_factory=list)
+    transitions: list[str] = Field(default_factory=list)
+    typography: dict = Field(default_factory=dict)
+    colour_profile: dict = Field(default_factory=dict)
+    audio_profile: dict = Field(default_factory=dict)
+    confidence: dict = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class ShotMatchScore(BaseModel):
+    clip_hash: str
+    score: float
+    reasons: list[str]
+
+class ShotAssignment(BaseModel):
+    shot_index: int
+    asset_hash: str | None = None
+    source_start_seconds: float | None = None
+    source_end_seconds: float | None = None
+    crop_mode: str = "fill"
+    user_selected: bool = False
+    recommendation_score: float | None = None
+    recommendation_reasons: list[str] = Field(default_factory=list)
+    notes: str | None = None
+
+class ReferenceAssignmentProject(BaseModel):
+    project_id: str
+    profile_id: str
+    name: str
+    assignments: list[ShotAssignment] = Field(default_factory=list)
+    audio_hash: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+

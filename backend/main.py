@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -28,6 +29,7 @@ from backend.schemas import (
     EditDecisionList,
     GeminiUsageReport,
     GenerateEDLRequest,
+    GenerateReferenceEDLRequest,
     GenerateEDLResponse,
     HyperframesExportResponse,
     KaraokeWord,
@@ -44,6 +46,9 @@ from backend.schemas import (
     MediaSourceUpdateRequest,
     MediaUsageEntry,
     ProviderId,
+    ReferenceAsset,
+    ReferenceStyleProfile,
+    ReferenceAssignmentProject,
     RenderJobRecord,
     SaveTemplateRequest,
     VIBE_PRESETS,
@@ -1053,6 +1058,184 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             whisper_available=True,
             message=f"Transcribed {len(words)} words",
         )
+
+    # ------------------------------------------------------------------
+    # References API (Phase 1)
+    # ------------------------------------------------------------------
+
+    @app.post("/api/references/import", response_model=ReferenceAsset)
+    async def import_reference(file: UploadFile = File(...)):
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="No filename provided")
+            
+        settings = get_settings()
+        upload_path = settings.uploads_clips_dir / f"ref_upload_{uuid.uuid4().hex}.tmp"
+        
+        try:
+            with upload_path.open("wb") as f:
+                while chunk := await file.read(8192):
+                    f.write(chunk)
+            
+            from backend.services.reference_service import ReferenceService
+            svc = ReferenceService(settings)
+            
+            # Execute in thread to not block event loop (can be slow due to extraction)
+            asset = await asyncio.to_thread(svc.import_reference_video, upload_path, file.filename)
+            return asset
+        except MediaValidationError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            logger.exception("Failed to import reference")
+            raise HTTPException(status_code=500, detail=f"Import failed: {e}")
+        finally:
+            if upload_path.exists():
+                upload_path.unlink()
+
+    @app.get("/api/references", response_model=list[ReferenceAsset])
+    def list_references():
+        from backend.services.reference_service import ReferenceService
+        svc = ReferenceService(get_settings())
+        return svc.list_references()
+
+    # Static /projects paths must be registered before /{ref_id} or FastAPI
+    # treats "projects" as a reference id.
+    @app.get("/api/references/projects", response_model=list[ReferenceAssignmentProject])
+    def list_reference_projects():
+        from backend.services.reference_matching_service import ReferenceMatchingService
+        svc = ReferenceMatchingService(get_settings())
+        return svc.list_projects()
+
+    @app.get("/api/references/projects/{project_id}", response_model=ReferenceAssignmentProject)
+    def get_reference_project(project_id: str):
+        from backend.services.reference_matching_service import ReferenceMatchingService
+        svc = ReferenceMatchingService(get_settings())
+        project = svc.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return project
+
+    @app.post("/api/references/projects", response_model=ReferenceAssignmentProject)
+    def create_reference_project(project: ReferenceAssignmentProject):
+        from backend.services.reference_matching_service import ReferenceMatchingService
+        svc = ReferenceMatchingService(get_settings())
+        if not project.project_id:
+            project.project_id = f"proj_{uuid.uuid4().hex[:16]}"
+        svc.save_project(project)
+        return project
+
+    @app.put("/api/references/projects/{project_id}", response_model=ReferenceAssignmentProject)
+    def update_reference_project(project_id: str, project: ReferenceAssignmentProject):
+        if project.project_id != project_id:
+            raise HTTPException(status_code=400, detail="ID mismatch")
+        from backend.services.reference_matching_service import ReferenceMatchingService
+        svc = ReferenceMatchingService(get_settings())
+        svc.save_project(project)
+        return project
+
+    @app.delete("/api/references/projects/{project_id}", status_code=204)
+    def delete_reference_project(project_id: str):
+        from backend.services.reference_matching_service import ReferenceMatchingService
+        svc = ReferenceMatchingService(get_settings())
+        if not svc.delete_project(project_id):
+            raise HTTPException(status_code=404, detail="Project not found")
+        return None
+
+    @app.post("/api/references/projects/{project_id}/generate-edl", response_model=GenerateEDLResponse)
+    async def generate_reference_edl(project_id: str, req: GenerateReferenceEDLRequest):
+        if req.project_id != project_id:
+            raise HTTPException(status_code=400, detail="ID mismatch")
+        from backend.services.reference_edl_service import ReferenceEDLService
+        svc = ReferenceEDLService(get_settings())
+        return await svc.generate_edl(req)
+
+    @app.post("/api/references/profiles/{profile_id}/match")
+    def match_reference_profile(profile_id: str):
+        from backend.services.reference_analysis_service import ReferenceAnalysisService
+        from backend.services.reference_matching_service import ReferenceMatchingService
+
+        analysis_svc = ReferenceAnalysisService(get_settings())
+        profile = analysis_svc.get_profile(profile_id)
+        if not profile:
+            raise HTTPException(status_code=404, detail="Profile not found")
+
+        matching_svc = ReferenceMatchingService(get_settings())
+        return matching_svc.generate_recommendations(profile)
+
+    @app.get("/api/references/{ref_id}", response_model=ReferenceAsset)
+    def get_reference(ref_id: str):
+        from backend.services.reference_service import ReferenceService
+        svc = ReferenceService(get_settings())
+        asset = svc.get_reference(ref_id)
+        if not asset:
+            raise HTTPException(status_code=404, detail="Reference not found")
+        return asset
+
+    @app.delete("/api/references/{ref_id}", status_code=204)
+    def delete_reference(ref_id: str):
+        from backend.services.reference_service import ReferenceService
+        svc = ReferenceService(get_settings())
+        if not svc.delete_reference(ref_id):
+            raise HTTPException(status_code=404, detail="Reference not found")
+        return None
+
+    @app.post("/api/references/{ref_id}/analyze", response_model=ReferenceStyleProfile)
+    async def analyze_reference(ref_id: str, provider: str | None = None):
+        from backend.services.reference_analysis_service import ReferenceAnalysisService
+        svc = ReferenceAnalysisService(get_settings())
+        try:
+            return await svc.analyze_reference(ref_id, provider)
+        except ValueError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.get("/api/references/{ref_id}/profiles", response_model=list[ReferenceStyleProfile])
+    def list_reference_profiles(ref_id: str):
+        from backend.services.reference_analysis_service import ReferenceAnalysisService
+        svc = ReferenceAnalysisService(get_settings())
+        return svc.get_profiles_for_reference(ref_id)
+
+    @app.put("/api/references/{ref_id}/profiles/{profile_id}", response_model=ReferenceStyleProfile)
+    def update_reference_profile(ref_id: str, profile_id: str, profile: ReferenceStyleProfile):
+        if profile.profile_id != profile_id or profile.reference_id != ref_id:
+            raise HTTPException(status_code=400, detail="ID mismatch")
+
+        from backend.services.reference_analysis_service import ReferenceAnalysisService
+        svc = ReferenceAnalysisService(get_settings())
+        svc.save_profile(profile)
+        return profile
+
+    @app.get("/api/references/{ref_id}/video")
+    def get_reference_video(ref_id: str):
+        from backend.services.reference_service import ReferenceService
+        svc = ReferenceService(get_settings())
+        asset = svc.get_reference(ref_id)
+        if not asset or not asset.stored_filename:
+            raise HTTPException(status_code=404, detail="Reference video not found")
+        path = get_settings().references_assets_dir / asset.stored_filename
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Video file missing")
+        return FileResponse(path, media_type="video/mp4")
+
+    @app.get("/api/references/{ref_id}/thumbnail")
+    def get_reference_thumbnail(ref_id: str):
+        from backend.services.reference_service import ReferenceService
+        svc = ReferenceService(get_settings())
+        asset = svc.get_reference(ref_id)
+        if not asset or not asset.thumbnail_path:
+            raise HTTPException(status_code=404, detail="Thumbnail not found")
+
+        path = get_settings().references_thumbnails_dir / asset.thumbnail_path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Thumbnail file missing")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/api/references/{ref_id}/frames/{frame_name}")
+    def get_reference_frame(ref_id: str, frame_name: str):
+        path = get_settings().references_frames_dir / ref_id / frame_name
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Frame not found")
+        return FileResponse(path, media_type="image/jpeg")
 
     return app
 

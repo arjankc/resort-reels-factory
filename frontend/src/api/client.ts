@@ -139,6 +139,24 @@ export const api = {
     return handleJson(await fetch('/api/upload/audio', { method: 'POST', body: form }));
   },
 
+  async generateReferenceEdl(project_id: string, payload: {
+    project_id: string;
+    target_duration_sec: number;
+    target_aspect_ratio?: string;
+    objective: string;
+    opening_text?: string | null;
+    closing_message?: string | null;
+    brand_id?: string | null;
+    audio_hash?: string | null;
+  }): Promise<GenerateEDLResponse> {
+    return handleJson(
+      await fetch(`/api/references/projects/${project_id}/generate-edl`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+    );
+  },
   async generateEdl(payload: {
     clip_hashes: string[];
     audio_hash: string;
@@ -385,4 +403,86 @@ export const api = {
       throw new Error(detail);
     }
   },
+
+  async importReference(file: File): Promise<any> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch('/api/references/import', {
+      method: 'POST',
+      body: formData,
+    });
+    return handleJson(res);
+  },
+
+  async listReferences(): Promise<any[]> {
+    return handleJson(await fetch('/api/references'));
+  },
+
+  async getReference(refId: string): Promise<any> {
+    return handleJson(await fetch(`/api/references/${refId}`));
+  },
+
+  async deleteReference(refId: string): Promise<void> {
+    const res = await fetch(`/api/references/${refId}`, { method: 'DELETE' });
+    if (!res.ok) {
+      throw new Error(`Failed to delete reference: ${res.statusText}`);
+    }
+  },
+
+  async analyzeReference(refId: string): Promise<any> {
+    const res = await fetch(`/api/references/${refId}/analyze`, { method: 'POST' });
+    return handleJson(res);
+  },
+
+  async listReferenceProfiles(refId: string): Promise<any[]> {
+    return handleJson(await fetch(`/api/references/${refId}/profiles`));
+  },
+
+  async updateReferenceProfile(refId: string, profileId: string, profile: any): Promise<any> {
+    const res = await fetch(`/api/references/${refId}/profiles/${profileId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(profile),
+    });
+    return handleJson(res);
+  },
+
+  async matchReferenceProfile(profileId: string): Promise<Record<number, any[]>> {
+    const res = await fetch(`/api/references/profiles/${profileId}/match`, { method: 'POST' });
+    return handleJson(res);
+  },
+
+  async listReferenceProjects(): Promise<any[]> {
+    return handleJson(await fetch(`/api/references/projects`));
+  },
+
+  async getReferenceProject(projectId: string): Promise<any> {
+    return handleJson(await fetch(`/api/references/projects/${projectId}`));
+  },
+
+  async createReferenceProject(project: any): Promise<any> {
+    const res = await fetch(`/api/references/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(project),
+    });
+    return handleJson(res);
+  },
+
+  async updateReferenceProject(projectId: string, project: any): Promise<any> {
+    const res = await fetch(`/api/references/projects/${projectId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(project),
+    });
+    return handleJson(res);
+  },
+
+  async deleteReferenceProject(projectId: string): Promise<void> {
+    const res = await fetch(`/api/references/projects/${projectId}`, { method: 'DELETE' });
+    if (!res.ok) {
+      throw new Error(`Failed to delete project: ${res.statusText}`);
+    }
+  }
 };
+

@@ -165,7 +165,10 @@ export function AiActivityBanner({ active = false, lastSummary = null, onDismiss
             <button
               type="button"
               className="rounded p-1 opacity-70 hover:bg-black/20 hover:opacity-100"
-              onClick={() => setHeldRecent(null)}
+              onClick={() => {
+                setHeldRecent(null);
+                onDismissSummary?.();
+              }}
               aria-label="Dismiss AI activity"
             >
               <X className="h-4 w-4" />

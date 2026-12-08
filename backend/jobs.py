@@ -124,6 +124,8 @@ class JobManager:
         job = RenderJobRecord(
             job_id=job_id,
             edl_id=edl.edl_id,
+            reference_profile_id=edl.reference_profile_id,
+            reference_project_id=edl.reference_project_id,
             status="queued",
             progress_pct=0,
             message="Queued for rendering",
@@ -188,3 +190,4 @@ class JobManager:
                 message="Unexpected render failure",
                 error=str(exc),
             )
+

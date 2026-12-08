@@ -112,8 +112,8 @@ export function AssetBin({
         {selectedClips.length === 0 ? (
           <p className="rounded-lg border border-zinc-800/70 bg-zinc-950/50 px-3 py-2 text-center text-[11px] text-zinc-500">
             {clips.length === 0
-              ? 'No clips in studio — add assets from the Media Library.'
-              : 'No clips selected — Generate will auto-select for this vibe.'}
+              ? 'No clips in studio — add from Media Library, or Generate to auto-pick from the library.'
+              : 'No clips selected — Generate will auto-pick from the media library.'}
           </p>
         ) : (
           <div className="max-h-36 space-y-1.5 overflow-y-auto">

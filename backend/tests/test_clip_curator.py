@@ -1,0 +1,105 @@
+"""Unit tests for vibe-aware clip auto-shortlist."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timezone
+
+from backend.schemas import ClipManifest, MediaUsageEntry, MediaUsageIndex
+from backend.services.clip_curator import default_shortlist_limit, shortlist_clips_for_vibe
+
+
+def _hash(seed: str) -> str:
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
+def _clip(
+    seed: str,
+    *,
+    scene: str,
+    hook: int,
+    analyzed: bool = True,
+) -> ClipManifest:
+    h = _hash(seed)
+    return ClipManifest(
+        clip_hash=h,
+        filename=f"{seed}.mp4",
+        duration_sec=8.0,
+        scene_tag=scene,
+        mood="serene",
+        camera_motion="static",
+        hook_score=hook,
+        best_segment_start=0.0,
+        best_segment_end=4.0,
+        text_safe_zone="center",
+        visual_summary=f"{scene} clip",
+        analyzed=analyzed,
+        provider="offline_template",
+    )
+
+
+def test_default_limits_by_duration() -> None:
+    assert default_shortlist_limit(15) == 12
+    assert default_shortlist_limit(30) == 20
+
+
+def test_prefers_high_hook_preferred_scene_over_heavy_reuse() -> None:
+    pool = _clip("pool-fresh", scene="pool", hook=9)
+    nature_used = _clip("nature-used", scene="nature", hook=8)
+    spa_weak = _clip("spa-weak", scene="spa", hook=4)
+
+    usage = MediaUsageIndex(
+        clips={
+            nature_used.clip_hash: MediaUsageEntry(
+                times_planned=8,
+                times_rendered=5,
+                last_used_at=datetime.now(timezone.utc),
+            ),
+        }
+    )
+    vibe_cfg = {"preferred_scenes": ["pool", "architecture", "nature"]}
+    picked = shortlist_clips_for_vibe(
+        [spa_weak, nature_used, pool],
+        usage,
+        vibe_cfg,
+        target_duration=15,
+        limit=2,
+    )
+    assert [c.clip_hash for c in picked][0] == pool.clip_hash
+    assert spa_weak.clip_hash not in {c.clip_hash for c in picked} or picked[-1].clip_hash == spa_weak.clip_hash
+
+
+def test_respects_avoid_hashes() -> None:
+    a = _clip("a", scene="pool", hook=10)
+    b = _clip("b", scene="nature", hook=9)
+    vibe_cfg = {"preferred_scenes": ["pool", "nature"]}
+    picked = shortlist_clips_for_vibe(
+        [a, b],
+        MediaUsageIndex(),
+        vibe_cfg,
+        avoid_hashes={a.clip_hash},
+        limit=1,
+    )
+    assert len(picked) == 1
+    assert picked[0].clip_hash == b.clip_hash
+
+
+def test_enforces_limit_and_scene_diversity() -> None:
+    clips = [_clip(f"pool-{i}", scene="pool", hook=10 - i) for i in range(8)]
+    clips += [_clip(f"food-{i}", scene="food", hook=9 - i) for i in range(4)]
+    clips += [_clip(f"spa-{i}", scene="spa", hook=8 - i) for i in range(4)]
+
+    picked = shortlist_clips_for_vibe(
+        clips,
+        MediaUsageIndex(),
+        {"preferred_scenes": ["pool", "food", "spa"]},
+        target_duration=15,
+        limit=8,
+        max_per_scene=3,
+    )
+    assert len(picked) == 8
+    by_scene: dict[str, int] = {}
+    for c in picked:
+        by_scene[c.scene_tag] = by_scene.get(c.scene_tag, 0) + 1
+    assert by_scene.get("pool", 0) <= 3
+    assert len(by_scene) >= 2
