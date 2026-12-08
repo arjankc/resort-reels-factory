@@ -188,6 +188,10 @@ class Settings(BaseSettings):
     def outputs_dir(self) -> Path:
         return self.data_path / "outputs"
 
+    @property
+    def hyperframes_dir(self) -> Path:
+        return self.data_path / "hyperframes"
+
     def ensure_data_dirs(self) -> None:
         """Create all required persistent local directories if missing."""
         for directory in (
@@ -205,6 +209,7 @@ class Settings(BaseSettings):
             self.jobs_dir,
             self.outputs_dir,
             self.references_dir,
+            self.hyperframes_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
 

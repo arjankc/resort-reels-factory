@@ -601,6 +601,7 @@ def reconcile_edl_draft(
     extra_notes: list[str] | None = None,
     brand_id: str | None = None,
     avoid_clip_hashes: list[str] | None = None,
+    audio_start_sec: float | None = None,
 ) -> EditDecisionList:
     """Validate an AI-generated EDLDraft against real clip bounds, beats, and target duration."""
     cfg = settings or get_settings()
@@ -789,6 +790,14 @@ def reconcile_edl_draft(
     if extra_notes:
         notes.extend(extra_notes)
 
+    from backend.services.audio_curator import resolve_audio_start_sec
+
+    start_sec = resolve_audio_start_sec(
+        audio,
+        target_duration,
+        explicit_start=audio_start_sec,
+    )
+
     edl_id = f"edl_{uuid4().hex[:12]}"
     return EditDecisionList(
         edl_id=edl_id,
@@ -801,6 +810,7 @@ def reconcile_edl_draft(
         hashtags=hashtags,
         segments=segments,
         audio_hash=audio.audio_hash,
+        audio_start_sec=start_sec,
         is_saved_template=False,
         notes=notes,
         schema_version=cfg.cache_schema_version,

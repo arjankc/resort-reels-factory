@@ -213,16 +213,13 @@ class TemplateProvider(AIProvider):
                 f"Preferring unused / off-timeline clips (avoiding {len(avoid_set)} already on the storyboard)."
             )
 
-        start_sec = 0.0
-        if audio_start_sec is not None:
-            start_sec = audio_start_sec
-        elif audio.drop_timestamp and audio.drop_timestamp > 4.0:
-            # Let's auto-align so the drop happens roughly 3 seconds in.
-            target_start = max(0.0, audio.drop_timestamp - 3.0)
-            # Snap to a real cut timestamp
-            valid_cuts = [c for c in audio.cut_timestamps if c <= target_start]
-            start_sec = valid_cuts[-1] if valid_cuts else target_start
-            
+        from backend.services.audio_curator import resolve_audio_start_sec
+
+        start_sec = resolve_audio_start_sec(
+            audio,
+            target_duration,
+            explicit_start=audio_start_sec,
+        )
         boundaries = build_beat_grid(audio, target_duration, vibe_cfg["pacing"], start_sec)
 
         # Choose clips per boundary slot, maximizing scene diversity & avoiding adjacent repeats

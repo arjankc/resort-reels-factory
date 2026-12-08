@@ -404,7 +404,6 @@ class OllamaProvider(AIProvider):
         audio_start_sec: float | None = None,
         avoid_clip_hashes: list[str] | None = None,
     ) -> EditDecisionList:
-        del audio_start_sec  # reserved for future timeline offsets
         del template_id
         text_model = self.settings.ollama_text_model
         await self._require_model(text_model)
@@ -536,6 +535,7 @@ class OllamaProvider(AIProvider):
                 settings=self.settings,
                 brand_id=brand_id,
                 avoid_clip_hashes=list(avoid_set),
+                audio_start_sec=audio_start_sec,
             )
         finally:
             # Free the EDL pass model so the next vision batch can claim VRAM.

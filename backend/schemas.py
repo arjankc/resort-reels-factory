@@ -539,6 +539,20 @@ class GenerateEDLResponse(BaseModel):
 
     edl: EditDecisionList
     ai_summary: AiCallSummary | None = None
+    selected_clip_hashes: list[str] = Field(default_factory=list)
+
+
+class HyperframesExportResponse(BaseModel):
+    """Derived HyperFrames composition pointers (EDL remains canonical)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    edl_id: str
+    project_url: str
+    entry: str = "index.html"
+    duration_sec: float
+    segment_count: int
+    message: str = "HyperFrames composition exported for Studio preview (FFmpeg remains production render)."
 
 
 class AudioUploadResponse(BaseModel):
@@ -557,7 +571,7 @@ class GenerateEDLRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    clip_hashes: list[str] = Field(min_length=1)
+    clip_hashes: list[str] = Field(default_factory=list)
     audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
     audio_start_sec: float | None = None
     vibe: str = Field(min_length=1, max_length=120)
@@ -567,6 +581,14 @@ class GenerateEDLRequest(BaseModel):
     brand_id: str | None = Field(default=None, max_length=64)
     # Clips already on the active timeline — prefer alternatives when regenerating
     avoid_clip_hashes: list[str] = Field(default_factory=list, max_length=200)
+    # When true and clip_hashes is empty, server shortlists from the library cache
+    auto_select_clips: bool = False
+
+    @model_validator(mode="after")
+    def require_clips_or_auto_select(self) -> GenerateEDLRequest:
+        if not self.clip_hashes and not self.auto_select_clips:
+            raise ValueError("clip_hashes must be non-empty unless auto_select_clips is true")
+        return self
 
 
 class ManualTagRequest(BaseModel):

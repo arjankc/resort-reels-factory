@@ -377,7 +377,6 @@ class GeminiProvider(AIProvider):
         audio_start_sec: float | None = None,
         avoid_clip_hashes: list[str] | None = None,
     ) -> EditDecisionList:
-        del audio_start_sec
         del template_id
         self._enforce_budget()
         client = self._require_client()
@@ -553,4 +552,5 @@ class GeminiProvider(AIProvider):
             settings=self.settings,
             brand_id=brand_id,
             avoid_clip_hashes=list(avoid_set),
+            audio_start_sec=audio_start_sec,
         )

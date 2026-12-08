@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import type { ClipItem, EditDecisionList, RenderJobRecord, TextSafeZone } from '../types/api';
 import { validateEdlSegments } from '../utils/edl';
+import { HyperframesPreview } from './HyperframesPreview';
+
+type PreviewMode = 'storyboard' | 'hyperframes';
 
 interface PreviewPanelProps {
   edl: EditDecisionList | null;
@@ -62,6 +65,7 @@ export function PreviewPanel({
 }: PreviewPanelProps) {
   const [activeSegIdx, setActiveSegIdx] = useState(0);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
+  const [previewMode, setPreviewMode] = useState<PreviewMode>('storyboard');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [checklistDone, setChecklistDone] = useState<Record<number, boolean>>({});
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -93,6 +97,8 @@ export function PreviewPanel({
   useEffect(() => {
     setActiveSegIdx(0);
     setIsPlayingPreview(false);
+    // Prefer HyperFrames seekable composition once an EDL exists (FFmpeg still renders the MP4).
+    setPreviewMode(edl ? 'hyperframes' : 'storyboard');
   }, [edl?.edl_id]);
 
   useEffect(() => {
@@ -177,11 +183,50 @@ export function PreviewPanel({
               : 'bg-zinc-800 text-zinc-300'
           }`}
         >
-          {isCompletedRender ? 'FINAL RENDERED MP4' : 'STORYBOARD PREVIEW'}
+          {isCompletedRender
+            ? 'FINAL RENDERED MP4'
+            : previewMode === 'hyperframes'
+              ? 'HYPERFRAMES PREVIEW'
+              : 'STORYBOARD PREVIEW'}
         </span>
       </div>
 
       <div className="space-y-4 p-4">
+        {edl && !isCompletedRender && (
+          <div className="mx-auto flex w-full max-w-[260px] rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewMode('storyboard');
+                setIsPlayingPreview(false);
+              }}
+              className={`flex-1 rounded-md px-2 py-1.5 text-[10px] font-semibold ${
+                previewMode === 'storyboard'
+                  ? 'bg-zinc-800 text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Storyboard
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewMode('hyperframes');
+                setIsPlayingPreview(false);
+                videoRef.current?.pause();
+                audioRef.current?.pause();
+              }}
+              className={`flex-1 rounded-md px-2 py-1.5 text-[10px] font-semibold ${
+                previewMode === 'hyperframes'
+                  ? 'bg-zinc-800 text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              HyperFrames
+            </button>
+          </div>
+        )}
+
         <div className="mx-auto w-full max-w-[260px]">
           <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[24px] border-4 border-zinc-800 bg-black shadow-2xl">
             {isCompletedRender && renderJob?.output_url ? (
@@ -192,6 +237,8 @@ export function PreviewPanel({
                 playsInline
                 className="h-full w-full object-cover"
               />
+            ) : previewMode === 'hyperframes' && edl ? (
+              <HyperframesPreview edl={edl} />
             ) : currentSeg && currentClip ? (
               <>
                 {currentClip.manifest.media_type === 'image' ? (
@@ -281,7 +328,11 @@ export function PreviewPanel({
             )}
           </div>
           <p className="mt-1.5 text-center text-[10px] text-zinc-500">
-            Overlay guide: safe mid-band (~70%), above platform chrome
+            {previewMode === 'hyperframes' && !isCompletedRender
+              ? 'HyperFrames composition preview (seekable) · publish MP4 still comes from FFmpeg'
+              : previewMode === 'storyboard' && !isCompletedRender
+                ? 'Storyboard draft · switch to HyperFrames for full-timeline scrub'
+                : 'Overlay guide: safe mid-band (~70%), above platform chrome'}
           </p>
         </div>
 

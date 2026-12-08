@@ -331,6 +331,7 @@ describe('Resort Reels Factory Studio UI', () => {
           return new Response(
             JSON.stringify({
               edl: mockEdl,
+              selected_clip_hashes: [CLIP_HASH_1, CLIP_HASH_2],
               ai_summary: {
                 provider: 'offline_template',
                 model: null,
@@ -430,10 +431,13 @@ describe('Resort Reels Factory Studio UI', () => {
     expect((await screen.findAllByText('sunset_dup.mp4')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('CACHE HIT').length).toBeGreaterThanOrEqual(2);
 
-    // Select hydrated + uploaded clips, then generate EDL
-    await user.click(screen.getByRole('button', { name: /^select all$/i }));
+    // Clear any upload auto-select, then Generate (server auto-shortlist)
+    await user.click(screen.getByRole('button', { name: /^clear$/i }));
+    expect(screen.getByText(/auto-select for this vibe/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
     expect(await screen.findByDisplayValue('POV: Hidden escape')).toBeInTheDocument();
+    // Response syncs shortlist into the AssetBin
+    expect(screen.getByText(/selected for reel \(2\)/i)).toBeInTheDocument();
 
     // Reorder segment 2 up
     await user.click(screen.getByLabelText('Move segment 2 up'));
@@ -469,7 +473,7 @@ describe('Resort Reels Factory Studio UI', () => {
 
     renderWithQuery();
     expect((await screen.findAllByText('pool_morning.mp4')).length).toBeGreaterThanOrEqual(1);
-    await user.click(screen.getByRole('button', { name: /^select all$/i }));
+    // Empty selection still enables Generate (auto-select)
     await user.click(screen.getByRole('button', { name: /generate edit plan/i }));
     expect(await screen.findByText(/Ollama server is not reachable/i)).toBeInTheDocument();
   });

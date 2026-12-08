@@ -414,6 +414,8 @@ class MediaLibraryService:
             asset = self.get_asset(path.stem)
             if asset is None:
                 continue
+            # Keep badge in sync with clip/audio cache (batch analyze often writes manifests only).
+            asset = self.sync_analysis_status(asset, persist=True)
             if media_type and asset.media_type != media_type:
                 continue
             if source_id and asset.source_id != source_id and not any(
@@ -496,6 +498,25 @@ class MediaLibraryService:
             else:
                 status = "manually_tagged" if asset.user_tags else "not_analyzed"
         return asset.model_copy(update={"analysis_status": status})
+
+    def sync_analysis_status(self, asset: MediaAsset, *, persist: bool = True) -> MediaAsset:
+        """Reconcile library badge with ClipManifest / AudioBeatMap cache and optionally persist."""
+        refreshed = self.refresh_analysis_status(asset)
+        changed = (
+            refreshed.analysis_status != asset.analysis_status
+            or refreshed.bpm != asset.bpm
+            or refreshed.mood != asset.mood
+        )
+        if persist and changed:
+            return self.save_asset(refreshed)
+        return refreshed
+
+    def sync_analysis_status_for_hash(self, sha256: str) -> MediaAsset | None:
+        """After clip/audio analyze, update the matching library asset badge if present."""
+        asset = self.get_asset(sha256)
+        if asset is None:
+            return None
+        return self.sync_analysis_status(asset, persist=True)
 
     # ------------------------------------------------------------------
     # Scanning

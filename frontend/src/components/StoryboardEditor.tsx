@@ -123,7 +123,11 @@ export function StoryboardEditor({
   }
 
   const segmentErrors = edl ? validateEdlSegments(edl.segments, clipsByHash) : {};
-  const canGenerate = selectedHashes.size > 0 && audio !== null && !isGenerating;
+  // Empty bin / empty selection still allowed — Generate auto-picks from the media library cache.
+  const canGenerate = audio !== null && !isGenerating;
+  const savedTemplates = templates.filter(
+    (t) => t.is_saved_template || (selectedTemplateId !== '' && t.edl_id === selectedTemplateId),
+  );
 
   const updateSegments = (segments: EDLSegment[]) => {
     if (!edl) return;
@@ -324,7 +328,7 @@ export function StoryboardEditor({
             <option value="offline_template">Override: Offline Template</option>
           </select>
 
-          {templates.length > 0 && (
+          {savedTemplates.length > 0 && (
             <select
               aria-label="Seed from saved template"
               value={selectedTemplateId}
@@ -332,7 +336,7 @@ export function StoryboardEditor({
               className="max-w-[180px] rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-200"
             >
               <option value="">Fresh plan (no template seed)</option>
-              {templates.map((t) => (
+              {savedTemplates.map((t) => (
                 <option key={t.edl_id} value={t.edl_id}>
                   {t.template_name}
                 </option>
@@ -356,14 +360,17 @@ export function StoryboardEditor({
         </div>
 
         <p className="mt-2 text-[11px] text-zinc-500">
-          Builds from {selectedHashes.size} selected storyboard clip
-          {selectedHashes.size === 1 ? '' : 's'}
+          {selectedHashes.size === 0
+            ? 'No clips selected — Generate will auto-pick from the media library.'
+            : `Builds from ${selectedHashes.size} selected storyboard clip${
+                selectedHashes.size === 1 ? '' : 's'
+              }`}
           {edl
             ? ` · regenerating prefers media not already on this timeline (${
                 new Set(edl.segments.map((s) => s.clip_hash)).size
               } to avoid)`
             : ''}
-          . Select more Fresh clips in the left bin to widen the pool.
+          {selectedHashes.size > 0 ? '. Select more Fresh clips in the left bin to widen the pool.' : ''}
         </p>
 
         {generateError && (
@@ -380,8 +387,8 @@ export function StoryboardEditor({
             <Wand2 className="mb-2 h-6 w-6 text-zinc-500" />
             <p className="text-sm font-medium text-zinc-200">No Edit Decision List generated yet</p>
             <p className="mt-1 max-w-md text-xs text-zinc-500">
-              Select at least one resort video clip and one music track on the left, choose a creative vibe, and click{' '}
-              <span className="text-amber-300">Generate Edit Plan</span>.
+              Choose a creative vibe (and music if needed). Leave clips unselected to auto-pick for this vibe, or
+              checkbox a pool in the left bin, then click <span className="text-amber-300">Generate Edit Plan</span>.
             </p>
           </div>
         ) : (

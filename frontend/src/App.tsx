@@ -94,8 +94,17 @@ export function StudioApp() {
       setClips(lib.clips);
     }
     if (!activeAudio && lib.audio_tracks.length > 0) {
-      setActiveAudio(lib.audio_tracks[0].beat_map);
-      setActiveAudioUrl(lib.audio_tracks[0].asset_url);
+      // Prefer a longer, less-reused bed — not always track[0] from 0:00.
+      const ranked = [...lib.audio_tracks].sort((a, b) => {
+        const ua = a.beat_map; // usage not always on library payload; rank by duration
+        const ub = b.beat_map;
+        const score = (t: typeof ua) =>
+          (t.duration_sec >= 30 ? 10 : 0) + Math.min(t.duration_sec, 180) * 0.05;
+        return score(ub) - score(ua);
+      });
+      const pick = ranked[0];
+      setActiveAudio(pick.beat_map);
+      setActiveAudioUrl(pick.asset_url);
       setAudioCacheHit(true);
     }
   }, [libraryQuery.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -253,12 +262,14 @@ export function StudioApp() {
   const generateEdlMutation = useMutation({
     mutationFn: () => {
       if (!activeAudio) throw new Error('Upload or select an audio track first');
+      if (clips.length === 0) throw new Error('Add resort clips to the studio (or library) first');
       // Prefer swapping away from clips already on the active storyboard when regenerating
       const avoid = activeEdl
         ? Array.from(new Set(activeEdl.segments.map((s) => s.clip_hash)))
         : [];
+      const autoSelect = selectedClipHashes.size === 0;
       return api.generateEdl({
-        clip_hashes: Array.from(selectedClipHashes),
+        clip_hashes: autoSelect ? [] : Array.from(selectedClipHashes),
         audio_hash: activeAudio.audio_hash,
         vibe,
         target_duration: targetDuration,
@@ -266,6 +277,7 @@ export function StudioApp() {
         template_id: selectedTemplateId || undefined,
         brand_id: brandId || null,
         avoid_clip_hashes: avoid,
+        auto_select_clips: autoSelect,
       });
     },
     onMutate: () => {
@@ -276,6 +288,9 @@ export function StudioApp() {
     onSuccess: (res) => {
       setActiveEdl(res.edl);
       if (res.ai_summary) setLastAiSummary(res.ai_summary);
+      if (res.selected_clip_hashes && res.selected_clip_hashes.length > 0) {
+        setSelectedClipHashes(new Set(res.selected_clip_hashes));
+      }
       invalidateAll();
     },
     onError: (err: Error) => setGenerateError(err.message),

@@ -97,6 +97,7 @@ export interface AiActivityFeed {
 export interface GenerateEDLResponse {
   edl: EditDecisionList;
   ai_summary: AiCallSummary | null;
+  selected_clip_hashes?: string[];
 }
 
 export interface ClipItem {
@@ -173,6 +174,15 @@ export interface EditDecisionList {
   provider: ProviderId;
   model: string | null;
   created_at: string;
+}
+
+export interface HyperframesExportResponse {
+  edl_id: string;
+  project_url: string;
+  entry: string;
+  duration_sec: number;
+  segment_count: number;
+  message: string;
 }
 
 export interface UsageAndCacheStats {

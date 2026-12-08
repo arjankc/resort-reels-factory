@@ -10,7 +10,8 @@ interface TemplatesPanelProps {
 }
 
 export function TemplatesPanel({ library, isLoading, onLoadTemplate, onGoToStudio }: TemplatesPanelProps) {
-  const templates = library?.templates ?? [];
+  // Auto-persisted generate drafts stay on disk; only user-saved recipes appear here.
+  const templates = (library?.templates ?? []).filter((t) => t.is_saved_template);
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
@@ -25,7 +26,7 @@ export function TemplatesPanel({ library, isLoading, onLoadTemplate, onGoToStudi
         <p className="text-sm text-zinc-500">Loading templates…</p>
       ) : templates.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-800 px-6 py-12 text-center text-sm text-zinc-500">
-          No saved templates yet. Generate an edit plan in Studio and save it as a template.
+          No saved templates yet. Save Recipe from Studio to keep a template.
         </div>
       ) : (
         <ul className="space-y-2">

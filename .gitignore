@@ -23,6 +23,7 @@ frontend/.vite/
 # Local Data, Media, Cache, Outputs (never commit user assets or generated videos)
 data/uploads/
 data/outputs/
+data/hyperframes/
 data/jobs/
 data/cache/
 data/library/

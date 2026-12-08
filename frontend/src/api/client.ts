@@ -9,6 +9,7 @@ import type {
   GeminiUsageReport,
   GenerateEDLResponse,
   HealthResponse,
+  HyperframesExportResponse,
   LibraryResponse,
   LibraryScanJob,
   LibraryStats,
@@ -147,6 +148,7 @@ export const api = {
     template_id?: string;
     brand_id?: string | null;
     avoid_clip_hashes?: string[];
+    auto_select_clips?: boolean;
   }): Promise<GenerateEDLResponse> {
     return handleJson(
       await fetch('/api/generate-edl', {
@@ -170,6 +172,16 @@ export const api = {
   async startRender(edl: EditDecisionList): Promise<RenderJobRecord> {
     return handleJson(
       await fetch('/api/render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(edl),
+      }),
+    );
+  },
+
+  async exportHyperframes(edl: EditDecisionList): Promise<HyperframesExportResponse> {
+    return handleJson(
+      await fetch('/api/edl/hyperframes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(edl),

@@ -45,6 +45,7 @@ export function MediaLibraryPage({
   const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
   const [analyzeProgress, setAnalyzeProgress] = useState<{ done: number; total: number } | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [studioActionError, setStudioActionError] = useState<string | null>(null);
 
   const bumpAiActivity = () => {
     void queryClient.invalidateQueries({ queryKey: ['ai-activity'] });
@@ -314,19 +315,26 @@ export function MediaLibraryPage({
       }
       return results;
     },
-    onSuccess: (results) => {
+    onMutate: () => setStudioActionError(null),
+    onSuccess: (results, assetIds) => {
       const clips: ClipItem[] = [];
       let addedAudio = false;
       for (const r of results) {
         if (r.kind === 'clip') clips.push(r.item);
-        else {
+        else if (r.kind === 'audio') {
           onAddAudio(r.beat_map, r.asset_url);
           addedAudio = true;
         }
       }
+      // Use-as-audio path: single id expected to materialize as audio
+      if (assetIds.length === 1 && !addedAudio && clips.length > 0) {
+        setStudioActionError('Selected library asset is not an audio track');
+        return;
+      }
       if (clips.length > 0) onAddClips(clips);
       if (clips.length > 0 || addedAudio) onGoToStudio();
     },
+    onError: (err: Error) => setStudioActionError(err.message),
   });
 
   const collectionMut = useMutation({
@@ -378,9 +386,15 @@ export function MediaLibraryPage({
     addToStudioMutation.mutate(visual.map((a) => a.asset_id));
   };
 
+  const canUseAsAudio =
+    selectedList.length === 1 && selectedList[0]?.media_type === 'audio';
+
   const useSelectedAsAudio = () => {
     const audio = selectedList.find((a) => a.media_type === 'audio');
-    if (!audio) return;
+    if (!audio) {
+      setStudioActionError('Select exactly one audio asset to load into Studio');
+      return;
+    }
     addToStudioMutation.mutate([audio.asset_id]);
   };
 
@@ -456,6 +470,7 @@ export function MediaLibraryPage({
           selectedCount={selectedIds.size}
           totalCount={assetsQuery.data?.total ?? 0}
           unanalyzedCount={statsQuery.data?.unanalyzed_assets ?? 0}
+          canUseAsAudio={canUseAsAudio}
           isAddingToStudio={addToStudioMutation.isPending}
           isAnalyzingSelected={analyzeQueueMutation.isPending}
           isAnalyzingAll={analyzeAllMutation.isPending}
@@ -487,6 +502,11 @@ export function MediaLibraryPage({
           onDeleteSelected={requestDeleteSelected}
           onClearSelection={() => setSelectedIds(new Set())}
         />
+        {studioActionError && (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {studioActionError}
+          </div>
+        )}
         <AssetGrid
           items={items}
           selectedIds={selectedIds}

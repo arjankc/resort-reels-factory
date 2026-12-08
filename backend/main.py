@@ -29,6 +29,7 @@ from backend.schemas import (
     GeminiUsageReport,
     GenerateEDLRequest,
     GenerateEDLResponse,
+    HyperframesExportResponse,
     KaraokeWord,
     LibraryScanJob,
     LibraryStats,
@@ -258,7 +259,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         try:
             validate_sha256(clip_hash)
-            return await state.asset_service.reanalyze_clip(clip_hash, provider_override=provider)
+            item = await state.asset_service.reanalyze_clip(clip_hash, provider_override=provider)
+            # Keep Media Library badge aligned with the ClipManifest cache.
+            try:
+                state.media_library.sync_analysis_status_for_hash(clip_hash)
+            except Exception:
+                logger.warning("Failed to sync library analysis_status for %s", clip_hash, exc_info=True)
+            return item
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
@@ -312,23 +319,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         from backend.ai_activity import get_ai_activity_tracker
         from backend.schemas import AiCallSummary
+        from backend.services.clip_curator import shortlist_clips_for_vibe
+        from backend.services.edl_service import resolve_creative_direction
 
         clips: list[ClipManifest] = []
-        for clip_hash in payload.clip_hashes:
-            try:
-                validate_sha256(clip_hash)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-            manifest = state.cache_store.get_cached_clip(clip_hash)
-            if manifest is None:
+        if payload.auto_select_clips and not payload.clip_hashes:
+            available = [
+                m
+                for m in state.cache_store.list_cached_clips()
+                if state.cache_store.resolve_clip_file(m.clip_hash) is not None
+            ]
+            if not available:
                 raise HTTPException(
                     status_code=404,
-                    detail=f"Clip manifest not found for hash {clip_hash}. Upload or analyze the clip first.",
+                    detail="No analyzed clips available to auto-select. Upload or analyze clips first.",
                 )
-            if state.cache_store.resolve_clip_file(clip_hash) is None:
-                raise HTTPException(status_code=404, detail=f"Clip media file missing for hash {clip_hash}")
-            clips.append(manifest)
+            _vibe_name, vibe_cfg, _brand = resolve_creative_direction(
+                payload.vibe,
+                brand_id=payload.brand_id,
+                settings=state.settings,
+            )
+            avoid_set = {h for h in payload.avoid_clip_hashes if h}
+            clips = shortlist_clips_for_vibe(
+                available,
+                state.cache_store.get_media_usage(),
+                vibe_cfg,
+                target_duration=payload.target_duration,
+                avoid_hashes=avoid_set,
+            )
+            if not clips:
+                raise HTTPException(status_code=404, detail="Auto-select produced an empty clip pool")
+        else:
+            for clip_hash in payload.clip_hashes:
+                try:
+                    validate_sha256(clip_hash)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+                manifest = state.cache_store.get_cached_clip(clip_hash)
+                if manifest is None:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Clip manifest not found for hash {clip_hash}. Upload or analyze the clip first.",
+                    )
+                if state.cache_store.resolve_clip_file(clip_hash) is None:
+                    raise HTTPException(status_code=404, detail=f"Clip media file missing for hash {clip_hash}")
+                clips.append(manifest)
+
+        selected_clip_hashes = [c.clip_hash for c in clips]
 
         audio = state.cache_store.get_cached_audio(payload.audio_hash)
         if audio is None or state.cache_store.resolve_audio_file(payload.audio_hash) is None:
@@ -336,6 +374,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=404,
                 detail=f"Audio beat map not found for hash {payload.audio_hash}. Upload audio first.",
             )
+
+        from backend.services.audio_curator import resolve_audio_start_sec
+
+        audio_start = resolve_audio_start_sec(
+            audio,
+            payload.target_duration,
+            explicit_start=payload.audio_start_sec,
+        )
 
         selected_provider = payload.provider or state.settings.ai_provider
         provider = get_provider(selected_provider, settings=state.settings, cache_store=state.cache_store)
@@ -351,7 +397,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             model=model_hint,
             message=f"Generating {payload.target_duration}s edit plan ({payload.vibe})…",
             asset_label=payload.vibe,
-            asset_hashes=list(payload.clip_hashes),
+            asset_hashes=list(selected_clip_hashes),
         )
         t0 = _time.monotonic()
         try:
@@ -363,6 +409,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 template_id=payload.template_id,
                 brand_id=payload.brand_id,
                 avoid_clip_hashes=payload.avoid_clip_hashes,
+                audio_start_sec=audio_start,
             )
         except ProviderError as exc:
             tracker.complete(operation_id=op_id, success=False, message=str(exc), error=str(exc))
@@ -400,7 +447,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             message=done_msg,
         )
         tracker.complete(operation_id=op_id, success=True, message=summary.message, summary=summary)
-        return GenerateEDLResponse(edl=edl, ai_summary=summary)
+        return GenerateEDLResponse(
+            edl=edl,
+            ai_summary=summary,
+            selected_clip_hashes=selected_clip_hashes,
+        )
 
     @app.post("/api/templates/save", response_model=EditDecisionList)
     async def save_template(payload: SaveTemplateRequest):
@@ -582,7 +633,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             validate_sha256(asset_id)
             item = state.media_library.materialize_clip_for_studio(asset_id)
-            return await state.asset_service.reanalyze_clip(item.manifest.clip_hash, provider_override=provider)
+            result = await state.asset_service.reanalyze_clip(
+                item.manifest.clip_hash, provider_override=provider
+            )
+            try:
+                state.media_library.sync_analysis_status_for_hash(asset_id)
+            except Exception:
+                logger.warning("Failed to sync library analysis_status for %s", asset_id, exc_info=True)
+            return result
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
@@ -752,6 +810,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return state.job_manager.enqueue_render(edl)
 
+    @app.post("/api/edl/hyperframes", response_model=HyperframesExportResponse)
+    async def export_hyperframes_composition(edl: EditDecisionList):
+        """Derive a HyperFrames HTML project from an EDL for seekable Studio preview."""
+        from backend.services.hyperframes_export import export_edl_to_hyperframes
+
+        try:
+            validate_safe_id(edl.edl_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        clips_by_hash: dict[str, ClipManifest] = {}
+        for seg in edl.segments:
+            manifest = state.cache_store.get_cached_clip(seg.clip_hash)
+            clip_path = state.cache_store.resolve_clip_file(seg.clip_hash)
+            if manifest is None or clip_path is None:
+                raise HTTPException(status_code=404, detail=f"Clip {seg.clip_hash} not found in library")
+            clips_by_hash[seg.clip_hash] = manifest
+
+        if state.cache_store.resolve_audio_file(edl.audio_hash) is None:
+            raise HTTPException(status_code=404, detail=f"Audio track {edl.audio_hash} not found in library")
+
+        try:
+            validate_edl_against_clips(edl, clips_by_hash)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result = export_edl_to_hyperframes(edl, clips_by_hash, settings=state.settings)
+        return HyperframesExportResponse(
+            edl_id=result.edl_id,
+            project_url=result.project_url,
+            entry=result.entry,
+            duration_sec=result.duration_sec,
+            segment_count=result.segment_count,
+        )
+
     @app.get("/api/jobs/{job_id}", response_model=RenderJobRecord)
     async def get_render_job(job_id: str):
         try:
@@ -814,6 +907,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if download == 1:
             headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
         return FileResponse(path, media_type="video/mp4", headers=headers)
+
+    @app.get("/api/media/hyperframes/{edl_id}/{file_name}")
+    async def serve_hyperframes_file(edl_id: str, file_name: str):
+        """Serve a derived HyperFrames project file (Phase 1: index.html only)."""
+        try:
+            validate_safe_id(edl_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if file_name != "index.html":
+            raise HTTPException(status_code=404, detail="HyperFrames file not found")
+        root = state.settings.hyperframes_dir.resolve()
+        candidate = (root / edl_id / file_name).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="HyperFrames project not found") from exc
+        if not candidate.is_file():
+            raise HTTPException(status_code=404, detail="HyperFrames project not found")
+        return FileResponse(candidate, media_type="text/html; charset=utf-8")
 
     @app.get("/api/media/outputs/{edl_id}/caption.txt")
     async def serve_caption_txt(edl_id: str):

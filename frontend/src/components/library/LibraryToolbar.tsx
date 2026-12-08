@@ -6,6 +6,7 @@ interface LibraryToolbarProps {
   selectedCount: number;
   totalCount: number;
   unanalyzedCount?: number;
+  canUseAsAudio: boolean;
   isAddingToStudio: boolean;
   isAnalyzingSelected?: boolean;
   isAnalyzingAll?: boolean;
@@ -25,6 +26,7 @@ export function LibraryToolbar({
   selectedCount,
   totalCount,
   unanalyzedCount = 0,
+  canUseAsAudio,
   isAddingToStudio,
   isAnalyzingSelected = false,
   isAnalyzingAll = false,
@@ -139,9 +141,15 @@ export function LibraryToolbar({
           </button>
           <button
             type="button"
-            disabled={selectedCount !== 1 || isAddingToStudio}
+            disabled={!canUseAsAudio || isAddingToStudio}
             onClick={onUseAsAudio}
-            title={selectedCount !== 1 ? 'Select exactly one audio asset' : 'Load audio into studio'}
+            title={
+              canUseAsAudio
+                ? 'Load audio into studio'
+                : selectedCount !== 1
+                  ? 'Select exactly one audio asset'
+                  : 'Selected asset is not audio — pick an audio track'
+            }
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-40"
           >
             <Music className="h-3.5 w-3.5 text-sky-400" />
