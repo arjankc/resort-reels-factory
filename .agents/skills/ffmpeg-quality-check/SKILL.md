@@ -36,7 +36,7 @@ Workspace MCP `ffmpeg-skill` exposes only:
 2. Confirm width=1080, height=1920, fps≈30, video=h264, audio=aac, pix_fmt=yuv420p.
 3. Optional `check` against a Reels-like expectation.
 4. Optional `cropdetect` if framing looks wrong.
-5. For visual QA, also use skill `reel-render-qa` (frames + storytelling).
+5. For visual QA (frames, storytelling, text-on-text stacking), use skill `reel-render-qa` — this skill is probe/check/cropdetect only.
 
 ## Local doctor
 

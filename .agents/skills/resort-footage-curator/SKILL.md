@@ -42,7 +42,13 @@ Avoid several near-identical shots just because hook scores are high.
 
 Do **not** invent scene categories. Use `scene_tag` only when present on the manifest.
 
+Prefer clips **without** burned-in titles/logos/captions for primary overlay beats (`clip_has_on_frame_text`); flag on-frame-text clips as filler / atmosphere only.
+
+For multi-reel batches: unique `clip_hash` across the set — see `docs/reel-batch-decisions.md` and `data/tool_sandbox/clean_build_reels.py`.
+
 Never re-analyze (`POST /api/clips/{hash}/analyze`) unless the user explicitly requires it.
+
+For music beds: a file in `data/uploads/audio/` is not studio-ready until it has an `AudioBeatMap` **and** resolves via `CacheStore.resolve_audio_file` (typically `uploads/audio/<sha256>.<ext>`). See `docs/reel-production-playbook.md`.
 
 ## Output format
 

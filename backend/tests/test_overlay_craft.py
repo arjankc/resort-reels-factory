@@ -51,6 +51,49 @@ def test_signage_and_literal_labels() -> None:
         filename="welcome_board.jpeg",
     )
     assert clip_has_on_frame_text(board)
+    burned = _clip(
+        9,
+        tag="mountain_view",
+        summary=(
+            "Night terrace overlooking city lights. The text 'BUT' is visible in the top left corner, "
+            "suggesting a burned-in social caption."
+        ),
+        filename="snaptik_night.mp4",
+    )
+    branded = _clip(
+        8,
+        tag="spa",
+        summary='Turquoise wall with the text "TREEBONES" and a circular window toward the pool.',
+        filename="pool_entry.mp4",
+    )
+    titled = _clip(
+        6,
+        tag="activity",
+        summary=(
+            "Hikers on a forest trail. On-screen title text is burned in at the top: "
+            '"Hike from Treebones Resort to Lakuri Bhanjyang (Part I)".'
+        ),
+        filename="hike.mp4",
+    )
+    assert clip_has_on_frame_text(burned)
+    assert clip_has_on_frame_text(branded)
+    assert clip_has_on_frame_text(titled)
+    labeled = _clip(
+        5,
+        tag="architecture",
+        summary="Entrance wall labeled 'TREEBONES' beside a circular window.",
+        filename="43.png",
+    )
+    reading = _clip(
+        4,
+        tag="architecture",
+        summary="Wooden sign reading Treebones Resort at the driveway.",
+        filename="driveway.mp4",
+    )
+    assert clip_has_on_frame_text(labeled)
+    assert clip_has_on_frame_text(reading)
+    clean = _clip(7, tag="nature", summary="Hammock under trees in soft daylight.")
+    assert not clip_has_on_frame_text(clean)
     assert is_literal_scene_label("Floral doorway")
     assert is_literal_scene_label("Stage glow")
     assert is_literal_scene_label("Hall is ready")

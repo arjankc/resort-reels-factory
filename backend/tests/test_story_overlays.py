@@ -50,6 +50,29 @@ def _clip(i: int, tag: str, mood: str) -> ClipManifest:
     )
 
 
+def test_nature_overlay_conflicts_with_food_clip() -> None:
+    buffet = _clip(1, "food", "warm").model_copy(
+        update={
+            "visual_summary": "Buffet spread with warm dishes under string lights.",
+            "filename": "buffet.mp4",
+        }
+    )
+    hillside = _clip(2, "nature", "calm").model_copy(
+        update={
+            "visual_summary": "Hillside trees and open sky above the resort.",
+            "filename": "hillside.mp4",
+        }
+    )
+    assert overlay_conflicts_with_clip("Fresh air", buffet)
+    assert not overlay_conflicts_with_clip("Fresh air", hillside)
+    assert grounded_overlay_for_clip(
+        "Fresh air",
+        buffet,
+        phrase_pool=["Fresh air", "Plate first", "Worth the plate"],
+        allow_empty=False,
+    ) == "Plate first"
+
+
 def test_coffee_overlay_conflicts_with_pizza_clip() -> None:
     pizza = _clip(3, "food", "warm")
     pizza = pizza.model_copy(
@@ -67,18 +90,19 @@ def test_coffee_overlay_conflicts_with_pizza_clip() -> None:
     )
     assert overlay_conflicts_with_clip("Coffee outside", pizza)
     assert not overlay_conflicts_with_clip("Coffee outside", coffee)
+    # Nature lines also conflict on food tags — fall through to food-grounded copy.
     assert grounded_overlay_for_clip(
         "Coffee outside",
         pizza,
         phrase_pool=["Coffee outside", "Slow sip", "Among the trees"],
         allow_empty=False,
-    ) == "Among the trees"
+    ) == "Worth slowing down"
     assert grounded_overlay_for_clip(
         "Coffee outside",
         pizza,
-        phrase_pool=["Coffee outside", "Slow sip"],
+        phrase_pool=["Coffee outside", "Slow sip", "Plate first"],
         allow_empty=False,
-    ) == "Worth slowing down"
+    ) == "Plate first"
 
 
 def test_sanitize_grounds_coffee_copy_on_food_clip() -> None:

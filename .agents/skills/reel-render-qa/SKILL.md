@@ -44,6 +44,12 @@ Evaluate hook strength, coherence, pacing vs vibe, ending, publishing suitabilit
 
 When a brand pack was used (`data/brands/<slug>/`), also check brand fit: banned fluff phrases, unsupported amenity/price claims, day-visit clarity if that was the objective, overlays that are taxonomy-only.
 
+Also check:
+
+- Studio drawtext **not stacked** on burned-in source titles / logos / captions
+- Overlay matches the frame (`Fresh air` never on buffet; food lines only on food/dining evidence)
+- For multi-reel batches: no repeated `clip_hash` or overlay phrase across the set (`docs/reel-batch-decisions.md`)
+
 Separate **critical technical defects** from subjective creative notes.
 
 ## Output report

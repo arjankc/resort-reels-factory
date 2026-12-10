@@ -16,7 +16,7 @@ import type { ClipItem, EditDecisionList, RenderJobRecord, TextSafeZone } from '
 import { validateEdlSegments } from '../utils/edl';
 import { HyperframesPreview } from './HyperframesPreview';
 
-type PreviewMode = 'storyboard' | 'hyperframes';
+type PreviewMode = 'final' | 'storyboard' | 'hyperframes';
 
 interface PreviewPanelProps {
   edl: EditDecisionList | null;
@@ -34,6 +34,8 @@ const PRE_POST_CHECKS = [
   'Mute-read overlays: watch once with sound off',
   'Safe margins: text sits in mid-band, not under IG/TikTok chrome',
   'First 2.5s hook lands hard (strongest visual + short text)',
+  'No Studio text stacked on burned-in titles / logos / captions',
+  'Overlays match the frame (no Fresh air on buffet, no food lines on pure landscape)',
   'No invented amenities, awards, or offers in copy',
   'Loudness feels even (no clipping / buried bed)',
   'Caption + hashtags ready in export pack',
@@ -100,6 +102,14 @@ export function PreviewPanel({
     // Prefer HyperFrames seekable composition once an EDL exists (FFmpeg still renders the MP4).
     setPreviewMode(edl ? 'hyperframes' : 'storyboard');
   }, [edl?.edl_id]);
+
+  useEffect(() => {
+    // After FFmpeg finishes, land on the final MP4 — but keep HyperFrames reachable.
+    if (isCompletedRender) {
+      setPreviewMode('final');
+      setIsPlayingPreview(false);
+    }
+  }, [isCompletedRender, renderJob?.job_id]);
 
   useEffect(() => {
     setChecklistDone({});
@@ -183,7 +193,7 @@ export function PreviewPanel({
               : 'bg-zinc-800 text-zinc-300'
           }`}
         >
-          {isCompletedRender
+          {previewMode === 'final' && isCompletedRender
             ? 'FINAL RENDERED MP4'
             : previewMode === 'hyperframes'
               ? 'HYPERFRAMES PREVIEW'
@@ -192,8 +202,26 @@ export function PreviewPanel({
       </div>
 
       <div className="space-y-4 p-4">
-        {edl && !isCompletedRender && (
+        {edl && (
           <div className="mx-auto flex w-full max-w-[260px] rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            {isCompletedRender && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewMode('final');
+                  setIsPlayingPreview(false);
+                  videoRef.current?.pause();
+                  audioRef.current?.pause();
+                }}
+                className={`flex-1 rounded-md px-2 py-1.5 text-[10px] font-semibold ${
+                  previewMode === 'final'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Final MP4
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -229,7 +257,7 @@ export function PreviewPanel({
 
         <div className="mx-auto w-full max-w-[260px]">
           <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[24px] border-4 border-zinc-800 bg-black shadow-2xl">
-            {isCompletedRender && renderJob?.output_url ? (
+            {previewMode === 'final' && isCompletedRender && renderJob?.output_url ? (
               <video
                 key={renderJob.output_url}
                 src={renderJob.output_url}
@@ -328,9 +356,9 @@ export function PreviewPanel({
             )}
           </div>
           <p className="mt-1.5 text-center text-[10px] text-zinc-500">
-            {previewMode === 'hyperframes' && !isCompletedRender
+            {previewMode === 'hyperframes'
               ? 'HyperFrames composition preview (seekable) · publish MP4 still comes from FFmpeg'
-              : previewMode === 'storyboard' && !isCompletedRender
+              : previewMode === 'storyboard'
                 ? 'Storyboard draft · switch to HyperFrames for full-timeline scrub'
                 : 'Overlay guide: safe mid-band (~70%), above platform chrome'}
           </p>

@@ -46,9 +46,11 @@ flowchart LR
 - `offline_template`: Zero network or LLM calls. Uses cached manifests, local audio beat maps, 5 built-in deterministic recipes, and saved EDL templates with smart scene remapping. Supports manual tagging for unanalyzed footage.
 
 ### 3b. Programmatic overlay craft
-- Every generate-edl path runs `sanitize_story_copy` then `overlay_craft` so taxonomy labels, literal scene nouns, and signage collisions are fixed in code — not by hand-edited EDLs.
-- `auto_select_clips` / `auto_select_audio` let clients omit hashes; music uses usage-aware `pick_audio_bed`.
-- See `docs/overlay-craft.md` and `scripts/produce_reel.py`.
+- Every generate-edl path runs `sanitize_story_copy` then `overlay_craft` so taxonomy labels, literal scene nouns, and **burned-in / signage collisions** (`clip_has_on_frame_text`) are fixed in code — not by hand-edited EDLs.
+- Coffee/food/nature claim tokens are grounded against `scene_tag` + `visual_summary` (e.g. no `Fresh air` on buffet).
+- Cross-reel unique clips/phrases for full music-bed batches still use `data/tool_sandbox/clean_build_reels.py` (see `docs/reel-batch-decisions.md`).
+- `auto_select_clips` / `auto_select_audio` let clients omit hashes; music uses usage-aware `pick_audio_bed`; shortlist demotes on-frame-text clips.
+- See `docs/overlay-craft.md`, `docs/reel-production-playbook.md`, and `scripts/produce_reel.py` (single reel; multi-bed → clean build).
 
 ### 4. Local Beat Synchronization
 - `backend/audio_offline.py` runs locally regardless of provider using `librosa` and `soundfile`.

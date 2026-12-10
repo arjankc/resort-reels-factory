@@ -6,6 +6,7 @@ from collections import defaultdict
 
 from backend.schemas import ClipManifest, MediaUsageIndex
 from backend.services.media_usage import sort_key_for_diversity
+from backend.services.overlay_craft import clip_has_on_frame_text
 
 # Enough for AI/reconcile without dumping the full library into the prompt.
 DEFAULT_LIMIT_BY_DURATION: dict[int, int] = {
@@ -13,6 +14,8 @@ DEFAULT_LIMIT_BY_DURATION: dict[int, int] = {
     30: 20,
 }
 MAX_PER_SCENE = 3
+# Prefer clean frames for primary beats; burned-in titles/logos waste overlay slots.
+ON_FRAME_TEXT_PENALTY = 12.0
 
 
 def default_shortlist_limit(target_duration: int) -> int:
@@ -36,6 +39,8 @@ def score_clip_for_vibe(
         score += rank_bonus
     if clip.analyzed or clip.manually_tagged:
         score += 3.0
+    if clip_has_on_frame_text(clip):
+        score -= ON_FRAME_TEXT_PENALTY
     return score, clip.hook_score
 
 

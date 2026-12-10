@@ -11,7 +11,8 @@ from collections.abc import Iterable
 
 from backend.schemas import ClipManifest, EDLSegment
 
-# Frames that already carry readable text — overlays fight the signage.
+# Frames that already carry readable text — overlays fight the signage /
+# burned-in social captions (Snaptik/Reels downloads, property logos, etc.).
 _ON_FRAME_TEXT_CUES = (
     "welcome board",
     "welcome sign",
@@ -28,6 +29,57 @@ _ON_FRAME_TEXT_CUES = (
     "welcome to",
     "chalkboard",
     "name plaque",
+    # Burned-in / source captions (common on snaptik / social downloads)
+    "the text ",
+    "text '",
+    'text "',
+    "visible text",
+    "on-screen text",
+    "onscreen text",
+    "burned-in",
+    "burnt-in",
+    "watermark",
+    "caption reads",
+    "caption visible",
+    "top left corner",
+    "top-left corner",
+    "in the top left",
+    "in the upper",
+    "logo text",
+    "reads \"",
+    "reads '",
+    "on-screen title",
+    "onscreen title",
+    "title text",
+    "burned in",
+    "burnt in",
+    "part i)",
+    "part ii)",
+    "part 1)",
+    "part 2)",
+    # Common analysis phrasings that previously missed detection
+    "sign reading",
+    "sign that reads",
+    "labeled '",
+    'labeled "',
+    "labelled '",
+    'labelled "',
+    "reading 'treebones'",
+    'reading "treebones"',
+    "subtitle",
+    "subtitles",
+    "lower third",
+    "overlaid text",
+    "words on screen",
+    "text on screen",
+    "menu board",
+    "neon sign",
+    "property logo",
+    "logo wall",
+    "branded wall",
+    " snaptik",
+    "tiktok watermark",
+    "instagram watermark",
 )
 
 # Noun-phrase labels that describe the shot instead of telling a story beat.

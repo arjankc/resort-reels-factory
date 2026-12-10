@@ -40,10 +40,23 @@ Never force unavailable footage into a pattern.
 
 ## Overlay rules
 
-- 2–5 words, factual, grounded in `visual_summary`
-- Empty string on rapid filler cuts
-- Never burn `scene_tag` / `mood` alone (`Dining`, `Cozy`, `Architecture`, …)
-- Soft CTA near the end (`Save this spot`, etc.)
+- 2–5 words, factual, grounded in `visual_summary` **and** `scene_tag`
+- Match phrase banks to the frame: never `Fresh air` / nature lines on `food`/`dining`; never food lines on pure landscape without food evidence
+- Empty string on rapid filler cuts / clip reprises
+- **Empty overlay when the frame already has burned-in text** (Snaptik/vlog titles, property logos, welcome boards) — `clip_has_on_frame_text` / `docs/overlay-craft.md`
+- Never burn `scene_tag` / `mood` alone (`Dining`, `Cozy`, `Architecture`, `Modern courtyard`, …)
+- Soft CTA near the end (`Come for the day`, `Save this spot`, etc.)
+- Reject meh drafts before render — see `docs/overlay-craft.md` and `docs/reel-production-playbook.md`
+
+## Multi-reel batches
+
+When shipping **one reel per music bed**:
+
+- Unique `clip_hash` across the batch (no cross-reel reuse; no within-reel dups)
+- Unique overlay phrases across the batch
+- Prefer `offline_template` for the batch generate step (Cloudflare tunnels often HTTP 524 on long Ollama EDL prompts)
+- Canonical runner: `data/tool_sandbox/clean_build_reels.py` — success criteria in `clean_build/summary.json`
+- Decision log: `docs/reel-batch-decisions.md`
 
 ## EDL requirements
 
@@ -51,10 +64,25 @@ Use real `clip_hash` values, valid trims inside `duration_sec`, opener = highest
 
 Do not fabricate beat timestamps — AudioBeatMap is authoritative.
 
+Confirm `resolve_audio_file(audio_hash)` works (hash-named file under `uploads/audio` or resolvable library audio) before calling generate-edl.
+
+## Provider ops (Ollama / Colab)
+
+- **Single creative draft:** Ollama is fine; keep clip lists to **~6–8** on Cloudflare quick tunnels (524 risk).
+- **Full music-bed batch:** prefer `offline_template` (see batch section above).
+- Prefer a brand campaign vibe (`Treebones: Day at Your Pace`) over generic montage vibes when brand voice matters.
+- Energetic beds (~130–145 BPM) pair well with 15s day-visit cuts.
+
 ## Human editing
 
-The EDL is a **first draft**. Expect the user to reorder, replace clips, retim, change transitions/overlays in the storyboard before render.
+The EDL is a **first draft**. Expect reorder, replace, retime, and **overlay polish** in the storyboard before render. Do not treat API success as publishable copy.
 
 ## Output
 
-Provide: concept, structure, opening hook choice, segment sequence with rationale, overlay suggestions, audio sync notes, and concrete `generate-edl` instructions (vibe, target_duration, provider).
+Provide: concept, structure, opening hook choice, segment sequence with rationale, overlay suggestions (good vs reject examples when relevant), audio sync notes, and concrete `generate-edl` instructions (vibe, target_duration, provider).
+
+## Related
+
+- `docs/reel-production-playbook.md`
+- `docs/reel-batch-decisions.md`
+- `docs/overlay-craft.md`

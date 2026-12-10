@@ -268,6 +268,25 @@ _COFFEE_CLIP_CUES = frozenset(
 _FOOD_CLIP_CUES = frozenset(
     {"pizza", "pasta", "burger", "salad", "dish", "plate", "meal", "food", "dining", "lunch", "dinner"}
 )
+# Atmosphere / nature lines that must not land on buffet / dining beats.
+_NATURE_CLAIM_CUES = (
+    "fresh air",
+    "among the trees",
+    "closer to nature",
+    "breathe a little",
+    "breathe out",
+    "quiet green",
+    "quiet air",
+    "unhurried air",
+    "leaf-light",
+    "leaf light",
+    "hillside hush",
+    "hillside hours",
+    "valley lights",
+    "cool water",
+    "soft water",
+    "still blue",
+)
 
 
 def _clip_evidence_blob(clip: ClipManifest) -> str:
@@ -301,6 +320,10 @@ def overlay_conflicts_with_clip(overlay: str, clip: ClipManifest | None) -> bool
         return True
     # Food-forward copy over pure nature / architecture with no dining cues.
     if food_claim and not food_evidence and tag in {"nature", "mountain_view", "architecture", "spa", "sunset"}:
+        return True
+    # Nature / atmosphere copy on buffet or dining frames (Fresh air on food).
+    nature_claim = any(cue in text for cue in _NATURE_CLAIM_CUES)
+    if nature_claim and tag in _FOOD_SCENE_TAGS:
         return True
     return False
 

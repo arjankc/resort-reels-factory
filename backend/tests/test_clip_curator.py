@@ -84,6 +84,24 @@ def test_respects_avoid_hashes() -> None:
     assert picked[0].clip_hash == b.clip_hash
 
 
+def test_demotes_on_frame_text_clips() -> None:
+    clean = _clip("clean-nature", scene="nature", hook=8)
+    burned = _clip("burned-sign", scene="nature", hook=9).model_copy(
+        update={
+            "visual_summary": "Wooden sign reading Treebones at the trailhead.",
+        }
+    )
+    picked = shortlist_clips_for_vibe(
+        [burned, clean],
+        MediaUsageIndex(),
+        {"preferred_scenes": ["nature"]},
+        target_duration=15,
+        limit=1,
+    )
+    assert len(picked) == 1
+    assert picked[0].clip_hash == clean.clip_hash
+
+
 def test_enforces_limit_and_scene_diversity() -> None:
     clips = [_clip(f"pool-{i}", scene="pool", hook=10 - i) for i in range(8)]
     clips += [_clip(f"food-{i}", scene="food", hook=9 - i) for i in range(4)]

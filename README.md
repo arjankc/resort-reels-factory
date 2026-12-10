@@ -10,7 +10,7 @@ Resort Reels Factory converts raw B-roll footage (5–15s clips), a user-supplie
 
 ## Architecture
 
-- **Frontend (`frontend/`)**: React 18 + Vite + TypeScript + Tailwind CSS + TanStack Query dark-mode Creator Studio with views for **Studio**, **Media Library**, Templates, Render History, and Settings.
+- **Frontend (`frontend/`)**: React 18 + Vite + TypeScript + Tailwind CSS + TanStack Query dark-mode Creator Studio with views for **Studio**, **Media Library**, **Reference Reels**, Templates, Render History, and Settings.
 - **Backend (`backend/`)**: FastAPI + Pydantic v2 (`extra="forbid"`) exposing upload, analysis, local media library indexing, template persistence, async render job tracking, and safe media-serving endpoints.
 - **Local Media Library**: Indexes approved folders in place (no copy into uploads). See [`docs/media-library/architecture.md`](docs/media-library/architecture.md) and [`docs/media-library/discovered-sources.md`](docs/media-library/discovered-sources.md).
 - **Model-Agnostic Provider Layer (`backend/providers/`)**:
@@ -145,7 +145,7 @@ When the Colab session dies, re-run the notebook and update `OLLAMA_BASE_URL` (t
 ### 4. Offline Template Mode (`AI_PROVIDER=offline_template`) — guaranteed local demos
 - **Ollama vs. Offline Template**: Ollama runs LLM inference (local or Colab); **Offline Template Mode runs zero LLMs**.
 - Reuses any previously cached `ClipManifest`s and `AudioBeatMap`s, supports manual scene tagging (`PATCH /api/clips/{clip_hash}/tags`) for newly uploaded footage (never fabricating AI analysis), and builds beat-aligned EDLs from 5 built-in hospitality recipes or saved EDL templates (remapping old clip hashes to available clips).
-- **Use `offline_template` for demos and CI** when Gemini quotas or Ollama/Colab tunnels (HTTP 524 under vision load) must not block the Studio → EDL → render loop.
+- **Use `offline_template` for demos, CI, and full music-bed batch production** when Gemini quotas or Ollama/Colab tunnels (HTTP 524 under vision load) must not block the Studio → EDL → render loop. Single creative drafts can still use Ollama; multi-bed batches prefer offline — see [`docs/reel-batch-decisions.md`](docs/reel-batch-decisions.md).
 - **Media reuse tracking**: `data/library/media_usage.json` records which clips/audio appear in generated EDLs and finished renders. Offline ranking, AI prompts, and reconcile fillers prefer lower `times_rendered` / fresher assets. Studio shows **Fresh** / **Used N×** badges; reset via `POST /api/media-usage/reset`.
 - Publish polish: renders apply platform-safe overlay placement, `loudnorm` on the music bed, optional karaoke ASS burn-in, and an **Export for posting** zip (`MP4` + `caption.txt` + silent master) via `/api/media/outputs/{edl_id}/export-pack`.
 - Optional VO karaoke: `pip install faster-whisper`, then `POST /api/captions/transcribe` with an `audio_hash`. Without Whisper, enable **Burn timed karaoke captions** to pace overlay phrases into mid-band ASS. Put resort-name fixes in `data/caption_replacements.json`.
@@ -210,6 +210,10 @@ Workspace MCP and skills live under [`.agents/`](.agents/):
 |-------|---------|
 | [`.agents/mcp_config.json`](.agents/mcp_config.json) | FFmpeg Skill MCP (inspection-only) + Playwright MCP |
 | [`.agents/skills/`](.agents/skills/) | First-party creative/QA skills (`resort-*`, `reel-render-qa`, `ffmpeg-quality-check`) |
+| [`docs/reel-production-playbook.md`](docs/reel-production-playbook.md) | Ready checklist, day-visit recipe, overlay bar, audio intake, clean batch build |
+| [`docs/reel-batch-decisions.md`](docs/reel-batch-decisions.md) | Batch uniqueness, burned-in overlays, scene banks, `clean_build_reels.py` |
+| [`docs/overlay-craft.md`](docs/overlay-craft.md) | Overlay sanitizer / craft pipeline and day-visit copy bar |
+| [`docs/reference_reel_mode.md`](docs/reference_reel_mode.md) | Reference Reel Mode user guide |
 | [`docs/integrations/`](docs/integrations/) | Integration plan, license register, PySceneDetect / OTIO / custom MCP designs |
 
 **Reload:** Restart Antigravity (or reload MCP servers) after changing `.agents/mcp_config.json` so new tools appear.
