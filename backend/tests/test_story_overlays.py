@@ -17,6 +17,7 @@ from backend.services.edl_service import (
     overlay_conflicts_with_clip,
     reconcile_edl_draft,
     sanitize_story_copy,
+    uniquify_overlays_within_edl,
 )
 
 
@@ -47,6 +48,48 @@ def _clip(i: int, tag: str, mood: str) -> ClipManifest:
         visual_summary=f"A resort {tag.replace('_', ' ')} moment with soft light.",
         analyzed=True,
         provider="ollama",
+    )
+
+
+def test_uniquify_overlays_within_edl() -> None:
+    a = _clip(1, "nature", "calm")
+    b = _clip(2, "food", "warm")
+    segs = [
+        EDLSegment(
+            segment_id="seg_01",
+            clip_hash=a.clip_hash,
+            trim_start=0.0,
+            trim_end=2.0,
+            transition="cut",
+            overlay_text="Fresh air",
+            text_position="top",
+        ),
+        EDLSegment(
+            segment_id="seg_02",
+            clip_hash=b.clip_hash,
+            trim_start=0.0,
+            trim_end=2.0,
+            transition="cut",
+            overlay_text="Fresh air",
+            text_position="top",
+        ),
+    ]
+    out = uniquify_overlays_within_edl(segs)
+    assert out[0].overlay_text == "Fresh air"
+    assert out[1].overlay_text == ""
+
+
+def test_grounded_overlay_avoids_recent_phrases() -> None:
+    nature = _clip(1, "nature", "calm")
+    assert (
+        grounded_overlay_for_clip(
+            "Fresh air",
+            nature,
+            phrase_pool=["Fresh air", "Among the trees", "Quiet green"],
+            allow_empty=False,
+            avoid_phrases={"fresh air", "among the trees"},
+        )
+        == "Quiet green"
     )
 
 
@@ -156,6 +199,7 @@ def test_sanitize_grounds_coffee_copy_on_food_clip() -> None:
         hashtags=["#CoffeeOutside"],
         clips=clips,
         vibe_cfg=vibe_cfg,
+        avoid_overlay_phrases=set(),
     )
     assert "coffee" not in cleaned[0].overlay_text.lower()
     assert "sip" not in cleaned[2].overlay_text.lower()
@@ -207,6 +251,7 @@ def test_sanitize_story_copy_replaces_taxonomy() -> None:
         hashtags=["#Escape"],
         clips=clips,
         vibe_cfg=vibe_cfg,
+        avoid_overlay_phrases=set(),
     )
     overlays = [s.overlay_text for s in cleaned]
     assert overlays[0] == "POV: Hidden escape"

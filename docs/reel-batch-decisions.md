@@ -30,9 +30,11 @@ Decisions from the Treebones “one reel per music bed” production run and the
 | Within-reel duplicate clips from template | Post-pass replace dups with unused shortlist hashes before render |
 
 Authoritative craft code: `backend/services/overlay_craft.py` + `overlay_conflicts_with_clip` in `edl_service.py` (coffee/food/nature claims).  
-Cross-reel uniqueness remains a batch ops concern via `clean_build_reels.py`.  
+Product path also: within-reel overlay uniquify + soft avoid of recent template phrases via `collect_recent_overlay_phrases` in `sanitize_story_copy`.  
+Full music-bed uniqueness (clips + banks) still uses `clean_build_reels.py`.  
+Studio warns when overlay would stack on burned-in frames (`frontend/src/utils/onFrameText.ts`).  
 Operational checklist: [`reel-production-playbook.md`](./reel-production-playbook.md).  
-Single-reel CLI: `scripts/produce_reel.py` (no batch uniqueness).
+Single-reel CLI: `scripts/produce_reel.py`.
 
 ## Clean build (canonical)
 

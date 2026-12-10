@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ClipItem, EditDecisionList, RenderJobRecord, TextSafeZone } from '../types/api';
 import { validateEdlSegments } from '../utils/edl';
+import { clipHasOnFrameText } from '../utils/onFrameText';
 import { HyperframesPreview } from './HyperframesPreview';
 
 type PreviewMode = 'final' | 'storyboard' | 'hyperframes';
@@ -166,6 +167,11 @@ export function PreviewPanel({
 
   const currentSeg = edl?.segments[activeSegIdx] ?? edl?.segments[0];
   const currentClip = currentSeg ? clipsByHash[currentSeg.clip_hash] : undefined;
+  const overlayStacksOnFrameText = Boolean(
+    currentSeg?.overlay_text?.trim() &&
+      currentClip &&
+      clipHasOnFrameText(currentClip.manifest),
+  );
   const mediaObjectPosition = currentSeg ? cropObjectPosition(currentSeg.text_position) : '50% 50%';
   const warmGradeClass =
     currentSeg?.vfx === 'warm_grade' ? 'saturate-125 contrast-110 brightness-105' : '';
@@ -317,10 +323,15 @@ export function PreviewPanel({
                   </div>
                 )}
 
-                <div className="absolute inset-x-0 top-2 flex justify-center">
+                <div className="absolute inset-x-0 top-2 flex flex-col items-center gap-1">
                   <span className="rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] font-medium text-amber-300 backdrop-blur-sm">
                     Storyboard Draft · Seg {activeSegIdx + 1}/{edl?.segments.length ?? 0}
                   </span>
+                  {overlayStacksOnFrameText && (
+                    <span className="max-w-[90%] rounded-full bg-rose-900/90 px-2.5 py-0.5 text-center text-[10px] font-medium text-rose-100 backdrop-blur-sm">
+                      Overlay may stack on burned-in source text — clear overlay
+                    </span>
+                  )}
                 </div>
                 <div className="pointer-events-none absolute inset-x-3 top-[10%] h-px bg-white/10" title="Safe mid-band" />
                 <div className="pointer-events-none absolute inset-x-3 top-[78%] h-px bg-white/10" />

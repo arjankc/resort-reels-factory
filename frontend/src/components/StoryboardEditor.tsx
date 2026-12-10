@@ -23,6 +23,7 @@ import type {
   TextSafeZone,
   TransitionType,
 } from '../types/api';
+import { clipHasOnFrameText } from '../utils/onFrameText';
 import {
   VIBE_PRESETS,
   calculateEdlDuration,
@@ -632,8 +633,18 @@ export function StoryboardEditor({
                             aria-label={`Overlay text segment ${idx + 1}`}
                             value={seg.overlay_text}
                             onChange={(e) => handlePatchSegment(idx, { overlay_text: e.target.value })}
-                            className="w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-600"
+                            className={`w-full rounded border bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-600 ${
+                              seg.overlay_text.trim() && clip && clipHasOnFrameText(clip)
+                                ? 'border-rose-500/70'
+                                : 'border-zinc-700'
+                            }`}
                           />
+                          {seg.overlay_text.trim() && clip && clipHasOnFrameText(clip) && (
+                            <p className="mt-1 flex items-start gap-1 text-[10px] text-rose-300">
+                              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                              Frame may already have burned-in text — clear overlay to avoid stacking.
+                            </p>
+                          )}
                         </div>
 
                         {segErr && (

@@ -184,6 +184,7 @@ def test_sanitize_engagement_campaign_recipe() -> None:
         hashtags=["#Escape"],
         clips=clips,
         vibe_cfg=vibe_cfg,
+        avoid_overlay_phrases=set(),
     )
     overlays = [s.overlay_text for s in cleaned]
     assert overlays[0] == "Shikha & Raunak"

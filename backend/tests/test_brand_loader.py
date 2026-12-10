@@ -130,6 +130,7 @@ def test_sanitize_replaces_brand_avoid_phrases(tmp_path: Path) -> None:
         hashtags=["#x"],
         clips=[clip],
         vibe_cfg=vibe_cfg,
+        avoid_overlay_phrases=set(),
     )
     assert "hidden gem" not in cleaned[0].overlay_text.lower()
     assert "hidden gem" not in hook.lower()

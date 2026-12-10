@@ -328,21 +328,61 @@ def overlay_conflicts_with_clip(overlay: str, clip: ClipManifest | None) -> bool
     return False
 
 
+def collect_recent_overlay_phrases(*, limit_edls: int = 40) -> set[str]:
+    """Lowercased overlay phrases from recent cached EDLs — soft cross-reel uniqueness."""
+    try:
+        from backend.cache_store import CacheStore
+        from backend.config import get_settings
+
+        edls = CacheStore(get_settings()).list_templates()[: max(1, limit_edls)]
+    except Exception:
+        return set()
+    used: set[str] = set()
+    for edl in edls:
+        for seg in edl.segments:
+            text = (seg.overlay_text or "").strip().lower()
+            if text:
+                used.add(text)
+    return used
+
+
+def uniquify_overlays_within_edl(segments: list[EDLSegment]) -> list[EDLSegment]:
+    """Clear duplicate non-empty overlay phrases within a single reel."""
+    seen: set[str] = set()
+    out: list[EDLSegment] = []
+    for seg in segments:
+        text = (seg.overlay_text or "").strip()
+        key = text.lower()
+        if text and key in seen:
+            out.append(seg.model_copy(update={"overlay_text": ""}))
+            continue
+        if text:
+            seen.add(key)
+        out.append(seg)
+    return out
+
+
 def grounded_overlay_for_clip(
     preferred: str,
     clip: ClipManifest | None,
     *,
     phrase_pool: list[str],
     allow_empty: bool = True,
+    avoid_phrases: set[str] | None = None,
 ) -> str:
     """Keep preferred overlay when it fits the clip; otherwise pick a fitting fallback or clear."""
+    avoid = {p.lower() for p in (avoid_phrases or set()) if p}
     candidate = (preferred or "").strip()
-    if candidate and not overlay_conflicts_with_clip(candidate, clip):
+    if (
+        candidate
+        and candidate.lower() not in avoid
+        and not overlay_conflicts_with_clip(candidate, clip)
+    ):
         return candidate
 
     for phrase in phrase_pool:
         p = phrase.strip()
-        if not p:
+        if not p or p.lower() in avoid:
             continue
         if clip is None or not overlay_conflicts_with_clip(p, clip):
             return p
@@ -350,18 +390,24 @@ def grounded_overlay_for_clip(
     if clip is not None:
         tag = (clip.scene_tag or "").lower()
         blob = _clip_evidence_blob(clip)
+        fallbacks = []
         if any(cue in blob for cue in _COFFEE_CLIP_CUES):
-            return "Coffee outside"
+            fallbacks.append("Coffee outside")
         if tag in _FOOD_SCENE_TAGS or any(cue in blob for cue in _FOOD_CLIP_CUES):
-            return "Worth slowing down"
+            fallbacks.append("Worth slowing down")
         if tag in {"nature", "mountain_view", "sunset"}:
-            return "Among the trees"
+            fallbacks.append("Among the trees")
         if tag == "people":
-            return "Good company"
+            fallbacks.append("Good company")
+        for fb in fallbacks:
+            if fb.lower() not in avoid:
+                return fb
 
     if allow_empty:
         return ""
-    return candidate or "Take a break"
+    if candidate and candidate.lower() not in avoid:
+        return candidate
+    return "Take a break"
 
 
 def sanitize_story_copy(
@@ -372,6 +418,7 @@ def sanitize_story_copy(
     hashtags: list[str],
     clips: list[ClipManifest],
     vibe_cfg: dict,
+    avoid_overlay_phrases: set[str] | None = None,
 ) -> tuple[list[EDLSegment], str, str, list[str]]:
     """Replace taxonomy/one-word overlays and weak hooks with vibe-native story phrases."""
     from backend.services.overlay_craft import (
@@ -391,6 +438,11 @@ def sanitize_story_copy(
     clips_by_hash = {c.clip_hash: c for c in clips}
     engagement_mode = vibe_suggests_engagement(vibe_cfg) or library_looks_like_engagement(clips)
     named_subjects = extract_named_subjects(clips) if engagement_mode else None
+    recent_avoid = {
+        p.lower()
+        for p in (avoid_overlay_phrases if avoid_overlay_phrases is not None else collect_recent_overlay_phrases())
+        if p
+    }
 
     phrase_pool = [p for p in recipe_overlays if p.strip()]
     phrase_idx = 0
@@ -399,6 +451,11 @@ def sanitize_story_copy(
         nonlocal phrase_idx
         if not phrase_pool:
             return "Celebrate here" if engagement_mode else "Stay awhile"
+        for _ in range(len(phrase_pool)):
+            phrase = phrase_pool[phrase_idx % len(phrase_pool)]
+            phrase_idx += 1
+            if phrase.strip().lower() not in recent_avoid:
+                return phrase
         phrase = phrase_pool[phrase_idx % len(phrase_pool)]
         phrase_idx += 1
         return phrase
@@ -444,6 +501,7 @@ def sanitize_story_copy(
                 clip,
                 phrase_pool=phrase_pool,
                 allow_empty=False,
+                avoid_phrases=recent_avoid,
             )
         elif recipe_slot == "":
             # Preserve sparse filler pattern from vibe recipe.
@@ -462,6 +520,7 @@ def sanitize_story_copy(
                 clip,
                 phrase_pool=phrase_pool,
                 allow_empty=True,
+                avoid_phrases=recent_avoid,
             )
 
         sanitized.append(seg.model_copy(update={"overlay_text": overlay}))
@@ -473,6 +532,7 @@ def sanitize_story_copy(
         phrase_pool=phrase_pool,
         force_engagement=engagement_mode,
     )
+    sanitized = uniquify_overlays_within_edl(sanitized)
     # Opener must not be empty after craft (unless every clip is signage).
     if sanitized and not sanitized[0].overlay_text.strip():
         opener_clip = clips_by_hash.get(sanitized[0].clip_hash)
