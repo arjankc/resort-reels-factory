@@ -30,6 +30,17 @@ Day at Your Pace is covered by the clean batch (`edl_clean_01_*` and siblings).
 
 EDL JSON snapshots for campaign samples live beside the zips in `data/tool_sandbox/campaign_samples/` (and `engagement_clean/` for décor).
 
+## Campaign QA (Dec 2026 gate)
+
+All nine campaign samples: **1080×1920**, H.264/AAC, ~15s, no burned-in overlay stacks, no within-reel duplicate phrases.
+
+| Soft note | Detail |
+|-----------|--------|
+| Coffee Outside | Auto shortlist lacked strong coffee-evidence clips; overlays are place/nature invites (`Take a break`, `Quiet corners`, `Among the trees`) rather than `Coffee outside` / `Slow sip`. |
+| Take a Break | First two beats are on-frame TREEBONES/signage — overlays intentionally empty until first clean frame. |
+
+Clean batch uniqueness (unchanged): `completed=9`, `unique_clips=51`, `unique_phrases=38`, `cross_reel_clip_reuse=0`.
+
 ## Ops notes
 
 - Multi-bed uniqueness: `data/tool_sandbox/clean_build_reels.py`
