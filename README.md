@@ -212,6 +212,7 @@ Workspace MCP and skills live under [`.agents/`](.agents/):
 | [`.agents/skills/`](.agents/skills/) | First-party creative/QA skills (`resort-*`, `reel-render-qa`, `ffmpeg-quality-check`) |
 | [`docs/reel-production-playbook.md`](docs/reel-production-playbook.md) | Ready checklist, day-visit recipe, overlay bar, audio intake, clean batch build |
 | [`docs/reel-batch-decisions.md`](docs/reel-batch-decisions.md) | Batch uniqueness, burned-in overlays, scene banks, `clean_build_reels.py` |
+| [`docs/shippable-outputs.md`](docs/shippable-outputs.md) | Current Treebones MP4s / export packs ready to post |
 | [`docs/overlay-craft.md`](docs/overlay-craft.md) | Overlay sanitizer / craft pipeline and day-visit copy bar |
 | [`docs/reference_reel_mode.md`](docs/reference_reel_mode.md) | Reference Reel Mode user guide |
 | [`docs/integrations/`](docs/integrations/) | Integration plan, license register, PySceneDetect / OTIO / custom MCP designs |
