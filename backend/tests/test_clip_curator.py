@@ -84,6 +84,32 @@ def test_respects_avoid_hashes() -> None:
     assert picked[0].clip_hash == b.clip_hash
 
 
+def test_engagement_vibe_prefers_decor_over_lifestyle() -> None:
+    lifestyle = _clip("lifestyle-balcony", scene="nature", hook=9).model_copy(
+        update={"visual_summary": "Guest smiling on a balcony among trees.", "filename": "balcony.jpg"}
+    )
+    decor = _clip("hall-decor", scene="dining", hook=8).model_copy(
+        update={
+            "visual_summary": "Center aisle toward floral arch loveseat stage with maroon-sashed chairs.",
+            "filename": "engagement_decor (1).jpeg",
+        }
+    )
+    vibe_cfg = {
+        "template_name": "Treebones: Engagement & Celebration Décor",
+        "preferred_scenes": ["architecture", "dining", "people"],
+        "overlays": ["Celebrate here", "", "For the couple"],
+        "hook_caption": "For the couple",
+    }
+    picked = shortlist_clips_for_vibe(
+        [lifestyle, decor],
+        MediaUsageIndex(),
+        vibe_cfg,
+        target_duration=15,
+        limit=1,
+    )
+    assert picked[0].clip_hash == decor.clip_hash
+
+
 def test_demotes_on_frame_text_clips() -> None:
     clean = _clip("clean-nature", scene="nature", hook=8)
     burned = _clip("burned-sign", scene="nature", hook=9).model_copy(

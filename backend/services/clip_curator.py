@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from backend.schemas import ClipManifest, MediaUsageIndex
 from backend.services.media_usage import sort_key_for_diversity
-from backend.services.overlay_craft import clip_has_on_frame_text
+from backend.services.overlay_craft import clip_has_on_frame_text, vibe_suggests_engagement
 
 # Enough for AI/reconcile without dumping the full library into the prompt.
 DEFAULT_LIMIT_BY_DURATION: dict[int, int] = {
@@ -16,10 +16,47 @@ DEFAULT_LIMIT_BY_DURATION: dict[int, int] = {
 MAX_PER_SCENE = 3
 # Prefer clean frames for primary beats; burned-in titles/logos waste overlay slots.
 ON_FRAME_TEXT_PENALTY = 12.0
+# Strong push toward floral hall / aisle / stage décor when campaign is engagement.
+ENGAGEMENT_EVIDENCE_BONUS = 22.0
+ENGAGEMENT_FILENAME_BONUS = 16.0
+_ENGAGEMENT_EVIDENCE_CUES = (
+    "engagement",
+    "wedding",
+    "floral arch",
+    "floral doorway",
+    "aisle",
+    "mandap",
+    "loveseat",
+    "stage decor",
+    "reception hall",
+    "maroon sash",
+    "sashed chair",
+    "ceremony",
+    "for the couple",
+)
 
 
 def default_shortlist_limit(target_duration: int) -> int:
     return DEFAULT_LIMIT_BY_DURATION.get(int(target_duration), 12)
+
+
+def _engagement_evidence_bonus(clip: ClipManifest) -> float:
+    """Boost floral-hall / décor stills so lifestyle B-roll does not win engagement vibes."""
+    filename = (clip.filename or "").lower()
+    blob = " ".join(
+        [
+            clip.scene_tag or "",
+            clip.mood or "",
+            clip.visual_summary or "",
+            filename,
+        ]
+    ).lower()
+    bonus = 0.0
+    if "engagement_decor" in filename or filename.startswith("engagement"):
+        bonus += ENGAGEMENT_FILENAME_BONUS
+    if any(cue in blob for cue in _ENGAGEMENT_EVIDENCE_CUES):
+        bonus += ENGAGEMENT_EVIDENCE_BONUS
+    return bonus
 
 
 def score_clip_for_vibe(
@@ -27,6 +64,7 @@ def score_clip_for_vibe(
     preferred_scenes: list[str],
     *,
     desired_scene: str | None = None,
+    engagement_mode: bool = False,
 ) -> tuple[float, int]:
     """Mirror template_provider vibe scoring for shortlist ranking."""
     score = float(clip.hook_score) * 2.0
@@ -41,6 +79,8 @@ def score_clip_for_vibe(
         score += 3.0
     if clip_has_on_frame_text(clip):
         score -= ON_FRAME_TEXT_PENALTY
+    if engagement_mode:
+        score += _engagement_evidence_bonus(clip)
     return score, clip.hook_score
 
 
@@ -63,6 +103,7 @@ def shortlist_clips_for_vibe(
         return []
 
     preferred_scenes: list[str] = list(vibe_cfg.get("preferred_scenes") or [])
+    engagement_mode = vibe_suggests_engagement(vibe_cfg)
     avoid = avoid_hashes or set()
     pool_limit = limit if limit is not None else default_shortlist_limit(target_duration)
     pool_limit = max(1, int(pool_limit))
@@ -70,7 +111,11 @@ def shortlist_clips_for_vibe(
     ranked = sorted(
         clips,
         key=lambda c: (
-            score_clip_for_vibe(c, preferred_scenes)[0]
+            score_clip_for_vibe(
+                c,
+                preferred_scenes,
+                engagement_mode=engagement_mode,
+            )[0]
             - (40.0 if c.clip_hash in avoid else 0.0),
             *sort_key_for_diversity(
                 c.hook_score,
