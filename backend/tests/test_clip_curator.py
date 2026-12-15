@@ -110,6 +110,32 @@ def test_engagement_vibe_prefers_decor_over_lifestyle() -> None:
     assert picked[0].clip_hash == decor.clip_hash
 
 
+def test_coffee_vibe_prefers_cup_evidence_over_generic_nature() -> None:
+    nature = _clip("hillside", scene="nature", hook=9).model_copy(
+        update={"visual_summary": "Green hillside and trees in soft daylight.", "filename": "hill.jpg"}
+    )
+    coffee = _clip("outdoor-cup", scene="dining", hook=7).model_copy(
+        update={
+            "visual_summary": "Person at outdoor table with a cup of coffee among the trees.",
+            "filename": "30.png",
+        }
+    )
+    vibe_cfg = {
+        "template_name": "Treebones: Coffee Outside",
+        "preferred_scenes": ["dining", "nature", "food"],
+        "overlays": ["Coffee outside", "", "Slow sip", "", "Among the trees"],
+        "hook_caption": "Coffee tastes better outside",
+    }
+    picked = shortlist_clips_for_vibe(
+        [nature, coffee],
+        MediaUsageIndex(),
+        vibe_cfg,
+        target_duration=15,
+        limit=1,
+    )
+    assert picked[0].clip_hash == coffee.clip_hash
+
+
 def test_demotes_on_frame_text_clips() -> None:
     clean = _clip("clean-nature", scene="nature", hook=8)
     burned = _clip("burned-sign", scene="nature", hook=9).model_copy(

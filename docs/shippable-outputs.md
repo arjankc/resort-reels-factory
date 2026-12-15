@@ -19,11 +19,11 @@ Audit trail: `data/tool_sandbox/clean_build/` (`summary.json`, EDLs).
 | Engagement & Celebration Décor | `data/outputs/edl_engagement_decor_v1.mp4` | `data/tool_sandbox/engagement_clean/edl_engagement_decor_v1.zip` |
 | Stay a Little Longer | `data/outputs/edl_stay_longer_v1.mp4` | `data/tool_sandbox/campaign_samples/stay_a_little_longer.zip` |
 | Golden Hour on the Hill | `data/outputs/edl_6c41a3e15436.mp4` | `data/tool_sandbox/campaign_samples/golden_hour.zip` |
-| Coffee Outside | `data/outputs/edl_coffee_outside_v1.mp4` | `data/tool_sandbox/campaign_samples/coffee_outside.zip` |
+| Coffee Outside | `data/outputs/edl_coffee_outside_v2.mp4` | `data/tool_sandbox/campaign_samples/coffee_outside_v2.zip` |
 | Food Worth Slowing Down For | `data/outputs/edl_food_slow_v1.mp4` | `data/tool_sandbox/campaign_samples/food_worth_slowing.zip` |
 | Nature and Atmosphere | `data/outputs/edl_nature_atmosphere_v1.mp4` | `data/tool_sandbox/campaign_samples/nature_atmosphere.zip` |
 | Friends and Time Together | `data/outputs/edl_friends_together_v1.mp4` | `data/tool_sandbox/campaign_samples/friends_together.zip` |
-| Take a Break from the Everyday | `data/outputs/edl_take_a_break_v1.mp4` | `data/tool_sandbox/campaign_samples/take_a_break.zip` |
+| Take a Break from the Everyday | `data/outputs/edl_take_a_break_v2.mp4` | `data/tool_sandbox/campaign_samples/take_a_break_v2.zip` |
 | Weekend on the Hillside | `data/outputs/edl_weekend_hillside_v1.mp4` | `data/tool_sandbox/campaign_samples/weekend_hillside.zip` |
 
 Day at Your Pace is covered by the clean batch (`edl_clean_01_*` and siblings).
@@ -36,15 +36,18 @@ All nine campaign samples: **1080×1920**, H.264/AAC, ~15s, no burned-in overlay
 
 | Soft note | Detail |
 |-----------|--------|
-| Coffee Outside | Auto shortlist lacked strong coffee-evidence clips; overlays are place/nature invites (`Take a break`, `Quiet corners`, `Among the trees`) rather than `Coffee outside` / `Slow sip`. |
-| Take a Break | First two beats are on-frame TREEBONES/signage — overlays intentionally empty until first clean frame. |
+| Coffee Outside **v2** | Re-cut with cup/coffee-station evidence; overlays include `Coffee outside` / `Slow sip`. Prefer v2 over v1 for posting. |
+| Take a Break **v2** | Clean nature/pool opener (no signage stack); hook `Step out of the routine`. Prefer v2 over v1 for posting. |
+| Music | All beds still need **commercial clearance** before IG/TikTok/FB — see [`social-posting-runbook.md`](./social-posting-runbook.md). |
 
 Clean batch uniqueness (unchanged): `completed=9`, `unique_clips=51`, `unique_phrases=38`, `cross_reel_clip_reuse=0`.
 
 ## Ops notes
 
 - Multi-bed uniqueness: `data/tool_sandbox/clean_build_reels.py`
-- Single campaign: `scripts/produce_reel.py --brand treebones --vibe "…" --auto-clips --auto-audio --render`
-- Engagement auto-select prefers `engagement_decor` evidence
+- Single campaign: `scripts/produce_reel.py --brand treebones --vibe "…" --auto-clips --auto-audio --render --export-pack`
+- Engagement auto-select prefers `engagement_decor` evidence; Coffee Outside prefers cup/coffee-station evidence
+- Render jobs write `*_caption.txt` + `*_export.zip` (cover JPEG when FFmpeg extract succeeds)
+- **Post to social:** [`social-posting-runbook.md`](./social-posting-runbook.md) (music clearance, audible MP4, cover)
 - Playbook: [`reel-production-playbook.md`](./reel-production-playbook.md)
 - Decisions: [`reel-batch-decisions.md`](./reel-batch-decisions.md)

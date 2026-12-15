@@ -274,9 +274,8 @@ def apply_overlay_craft(
     return crafted
 
 
-def vibe_suggests_engagement(vibe_cfg: dict) -> bool:
-    """True when campaign name/guidance points at engagement / celebration décor."""
-    blob = " ".join(
+def _vibe_blob(vibe_cfg: dict) -> str:
+    return " ".join(
         [
             str(vibe_cfg.get("template_name") or ""),
             str(vibe_cfg.get("guidance") or ""),
@@ -284,7 +283,28 @@ def vibe_suggests_engagement(vibe_cfg: dict) -> bool:
             " ".join(str(x) for x in (vibe_cfg.get("overlays") or [])),
         ]
     ).lower()
+
+
+def vibe_suggests_engagement(vibe_cfg: dict) -> bool:
+    """True when campaign name/guidance points at engagement / celebration décor."""
+    blob = _vibe_blob(vibe_cfg)
     return any(
         token in blob
         for token in ("engagement", "wedding", "celebration décor", "celebration decor", "for the couple")
+    )
+
+
+def vibe_suggests_coffee(vibe_cfg: dict) -> bool:
+    """True when campaign/overlays point at coffee / outdoor sip beats."""
+    blob = _vibe_blob(vibe_cfg)
+    return any(
+        token in blob
+        for token in (
+            "coffee outside",
+            "coffee",
+            "slow sip",
+            "roastery",
+            "espresso",
+            "latte",
+        )
     )

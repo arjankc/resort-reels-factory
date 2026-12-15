@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 
@@ -50,6 +51,11 @@ def main() -> int:
     parser.add_argument("--auto-clips", action="store_true")
     parser.add_argument("--auto-audio", action="store_true")
     parser.add_argument("--render", action="store_true", help="Enqueue FFmpeg render and poll")
+    parser.add_argument(
+        "--export-pack",
+        action="store_true",
+        help="After successful render, download export zip (MP4 + caption + cover + silent)",
+    )
     parser.add_argument("--poll-sec", type=float, default=2.0)
     args = parser.parse_args()
 
@@ -97,7 +103,17 @@ def main() -> int:
         print(f"  job {job_id}: {state}")
         if state in {"completed", "failed", "cancelled"}:
             print(json.dumps(status, indent=2)[:2000])
-            return 0 if state == "completed" else 1
+            if state != "completed":
+                return 1
+            if args.export_pack and edl_id:
+                pack_url = f"{base}/api/media/outputs/{edl_id}/export-pack"
+                out_path = Path.cwd() / f"{edl_id}_export.zip"
+                print(f"Downloading export pack → {out_path}")
+                req = urllib.request.Request(pack_url, method="GET")
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    out_path.write_bytes(resp.read())
+                print(f"export_pack={out_path}")
+            return 0
         time.sleep(args.poll_sec)
 
 

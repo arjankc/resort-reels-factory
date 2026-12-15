@@ -98,3 +98,4 @@ Prefer `offline_template` for the batch generate step (Cloudflare tunnels often 
 - Colab tunnel: `notebooks/README.md`
 - Reference mode: `docs/reference_reel_mode.md`
 - Batch decisions: `docs/reel-batch-decisions.md`
+- **Social posting:** [`social-posting-runbook.md`](./social-posting-runbook.md)

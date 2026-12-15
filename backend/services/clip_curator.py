@@ -6,7 +6,11 @@ from collections import defaultdict
 
 from backend.schemas import ClipManifest, MediaUsageIndex
 from backend.services.media_usage import sort_key_for_diversity
-from backend.services.overlay_craft import clip_has_on_frame_text, vibe_suggests_engagement
+from backend.services.overlay_craft import (
+    clip_has_on_frame_text,
+    vibe_suggests_coffee,
+    vibe_suggests_engagement,
+)
 
 # Enough for AI/reconcile without dumping the full library into the prompt.
 DEFAULT_LIMIT_BY_DURATION: dict[int, int] = {
@@ -34,23 +38,43 @@ _ENGAGEMENT_EVIDENCE_CUES = (
     "ceremony",
     "for the couple",
 )
+# Prefer cups / coffee station evidence for Coffee Outside campaigns.
+COFFEE_EVIDENCE_BONUS = 22.0
+_COFFEE_EVIDENCE_CUES = (
+    "coffee",
+    "espresso",
+    "latte",
+    "cup of coffee",
+    "cups of coffee",
+    "coffee station",
+    "coffee break",
+    "roastery",
+    "mug of",
+    "pour-over",
+    "pour over",
+    "cup of tea",
+)
 
 
 def default_shortlist_limit(target_duration: int) -> int:
     return DEFAULT_LIMIT_BY_DURATION.get(int(target_duration), 12)
 
 
-def _engagement_evidence_bonus(clip: ClipManifest) -> float:
-    """Boost floral-hall / décor stills so lifestyle B-roll does not win engagement vibes."""
-    filename = (clip.filename or "").lower()
-    blob = " ".join(
+def _clip_blob(clip: ClipManifest) -> str:
+    return " ".join(
         [
             clip.scene_tag or "",
             clip.mood or "",
             clip.visual_summary or "",
-            filename,
+            clip.filename or "",
         ]
     ).lower()
+
+
+def _engagement_evidence_bonus(clip: ClipManifest) -> float:
+    """Boost floral-hall / décor stills so lifestyle B-roll does not win engagement vibes."""
+    filename = (clip.filename or "").lower()
+    blob = _clip_blob(clip)
     bonus = 0.0
     if "engagement_decor" in filename or filename.startswith("engagement"):
         bonus += ENGAGEMENT_FILENAME_BONUS
@@ -59,12 +83,21 @@ def _engagement_evidence_bonus(clip: ClipManifest) -> float:
     return bonus
 
 
+def _coffee_evidence_bonus(clip: ClipManifest) -> float:
+    """Boost cup / coffee-station evidence so generic nature does not win Coffee Outside."""
+    blob = _clip_blob(clip)
+    if any(cue in blob for cue in _COFFEE_EVIDENCE_CUES):
+        return COFFEE_EVIDENCE_BONUS
+    return 0.0
+
+
 def score_clip_for_vibe(
     clip: ClipManifest,
     preferred_scenes: list[str],
     *,
     desired_scene: str | None = None,
     engagement_mode: bool = False,
+    coffee_mode: bool = False,
 ) -> tuple[float, int]:
     """Mirror template_provider vibe scoring for shortlist ranking."""
     score = float(clip.hook_score) * 2.0
@@ -81,6 +114,8 @@ def score_clip_for_vibe(
         score -= ON_FRAME_TEXT_PENALTY
     if engagement_mode:
         score += _engagement_evidence_bonus(clip)
+    if coffee_mode:
+        score += _coffee_evidence_bonus(clip)
     return score, clip.hook_score
 
 
@@ -104,6 +139,7 @@ def shortlist_clips_for_vibe(
 
     preferred_scenes: list[str] = list(vibe_cfg.get("preferred_scenes") or [])
     engagement_mode = vibe_suggests_engagement(vibe_cfg)
+    coffee_mode = vibe_suggests_coffee(vibe_cfg)
     avoid = avoid_hashes or set()
     pool_limit = limit if limit is not None else default_shortlist_limit(target_duration)
     pool_limit = max(1, int(pool_limit))
@@ -115,6 +151,7 @@ def shortlist_clips_for_vibe(
                 c,
                 preferred_scenes,
                 engagement_mode=engagement_mode,
+                coffee_mode=coffee_mode,
             )[0]
             - (40.0 if c.clip_hash in avoid else 0.0),
             *sort_key_for_diversity(

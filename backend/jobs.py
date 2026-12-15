@@ -149,11 +149,21 @@ class JobManager:
             )
             probe = await asyncio.to_thread(probe_video, mp4_path, self.settings)
             try:
-                from backend.export_pack import write_caption_sidecar
+                from backend.export_pack import build_export_zip, write_caption_sidecar
 
                 await asyncio.to_thread(write_caption_sidecar, edl, self.settings)
+                await asyncio.to_thread(
+                    build_export_zip,
+                    edl.edl_id,
+                    settings=self.settings,
+                    cache_store=self.cache_store,
+                )
             except Exception:
-                logger.warning("Failed to write caption sidecar for %s", edl.edl_id, exc_info=True)
+                logger.warning(
+                    "Failed to write caption/export pack for %s",
+                    edl.edl_id,
+                    exc_info=True,
+                )
             try:
                 await asyncio.to_thread(
                     self.cache_store.record_edl_media_usage,
