@@ -24,9 +24,19 @@ Reference Reel Mode lets you import an example video and have Resort Reels Facto
 3. **Save Profile:** Save the generated analysis as a Style Profile.
 4. **Media Match:** Apply the Style Profile and let the system suggest matching footage from your library.
 5. **Adjust:** Review suggested clips per reference shot; swap when the library lacks an exact match.
-6. **Generate EDL:** Map your clips to the reference rhythm (`POST /api/generate-edl` / Studio Generate).
+6. **Generate EDL:** Map your clips to the reference rhythm via `POST /api/references/projects/{project_id}/generate-edl` (Studio Reference Matching → Generate). Requires a music bed (`audio_hash` on the project or request).
 7. **Preview & Refine:** Use the Preview Panel (storyboard / final / HyperFrames) to check pacing and overlays. Empty overlays on burned-in titles/logos; ground copy to `scene_tag` — see [`overlay-craft.md`](./overlay-craft.md).
 8. **Render:** Submit for final MP4 render, then QA with `reel-render-qa`.
+
+## Providers
+
+| Provider | Reference analysis | Reference → EDL |
+|---|---|---|
+| `gemini` | Vision style profile | LLM draft → `reconcile_edl_draft` |
+| `ollama` | Vision style profile (local) | Deterministic offline builder (shared) |
+| `offline_template` | Scene-timeline structural profile only | Deterministic offline builder (shared) |
+
+`ReferenceEDLService` uses the active `AI_PROVIDER`. If Gemini/Ollama raise `ProviderError` / `NotImplementedError`, generation falls back to `offline_template` so Studio stays usable without a cloud key. The offline builder (`backend/services/reference_edl_builder.py`) maps `profile.shot_sequence` + `ShotAssignment`s onto library clips, respects assignment trims, clears overlays on on-frame text, and runs `sanitize_story_copy`.
 
 ## Reference Selection Guidance
 

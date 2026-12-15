@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from backend.audio_offline import analyze_audio_offline
@@ -166,7 +167,7 @@ class TemplateProvider(AIProvider):
     async def direct_reference_reel(
         self,
         profile: ReferenceStyleProfile,
-        assignments: list[Any],  # Avoid importing ShotAssignment here if not needed or we can import it
+        assignments: list[Any],
         clips: list[ClipManifest],
         audio: AudioBeatMap | None,
         objective: str,
@@ -176,7 +177,22 @@ class TemplateProvider(AIProvider):
         opening_text: str | None = None,
         closing_message: str | None = None,
     ) -> EditDecisionList:
-        raise NotImplementedError("Template provider does not support Reference EDL generation yet.")
+        from backend.services.reference_edl_builder import build_offline_reference_edl
+
+        return build_offline_reference_edl(
+            profile=profile,
+            assignments=assignments,
+            clips=clips,
+            audio=audio,
+            objective=objective,
+            target_duration=target_duration,
+            brand_id=brand_id,
+            opening_text=opening_text,
+            closing_message=closing_message,
+            provider="offline_template",
+            model=None,
+            settings=self.settings,
+        )
 
     async def analyze_audio(
         self,
@@ -426,69 +442,3 @@ class TemplateProvider(AIProvider):
             model=None,
             created_at=utc_now(),
         )
-
-    async def analyze_reference_reel(
-        self,
-        asset: ReferenceAsset,
-        frames: list[Path],
-    ) -> ReferenceStyleProfile:
-        """Offline analysis simply translates existing metadata into a basic style profile."""
-        
-        shot_sequence = []
-        for i, scene in enumerate(asset.scene_timeline):
-            shot_sequence.append(ReferenceShotProfile(
-                shot_index=i,
-                start_seconds=scene.start_seconds,
-                end_seconds=scene.end_seconds,
-                duration_seconds=scene.duration_seconds,
-                shot_type="Unknown",
-                visual_description="Offline analysis block",
-                editorial_role="B-roll",
-                transition_in="cut",
-                transition_out="cut",
-                confidence=0.1
-            ))
-            
-        return ReferenceStyleProfile(
-            profile_id=f"prof_{asset.reference_id}",
-            reference_id=asset.reference_id,
-            name=f"{asset.original_filename} (Offline)",
-            summary="Basic offline structural analysis based on ffmpeg scene detection.",
-            creative_direction=ProfileCreativeDirection(
-                mood="Unknown",
-                energy="Unknown",
-                visual_style="Unknown",
-                story_structure="Linear",
-                hook_type="Unknown",
-                ending_type="Unknown"
-            ),
-            technical=ProfileTechnical(
-                duration_seconds=asset.duration_seconds,
-                width=asset.width,
-                height=asset.height,
-                frame_rate=asset.frame_rate
-            ),
-            pacing=ProfilePacing(
-                average_shot_duration=asset.duration_seconds / len(shot_sequence) if shot_sequence else asset.duration_seconds,
-                minimum_shot_duration=min([s.duration_seconds for s in shot_sequence]) if shot_sequence else asset.duration_seconds,
-                maximum_shot_duration=max([s.duration_seconds for s in shot_sequence]) if shot_sequence else asset.duration_seconds,
-                cut_density="Medium"
-            ),
-            shot_sequence=shot_sequence,
-            limitations=["No visual AI analysis performed in offline mode."]
-        )
-
-    async def direct_reference_reel(
-        self,
-        profile: ReferenceStyleProfile,
-        assignments: list[Any],  # Avoid importing ShotAssignment here if not needed or we can import it
-        clips: list[ClipManifest],
-        audio: AudioBeatMap | None,
-        objective: str,
-        target_duration: int,
-        *,
-        brand_id: str | None = None,
-        opening_text: str | None = None,
-        closing_message: str | None = None,
-    ) -> EditDecisionList:
-        raise NotImplementedError("Template provider does not support Reference EDL generation yet.")

@@ -52,6 +52,11 @@ flowchart LR
 - `auto_select_clips` / `auto_select_audio` let clients omit hashes; music uses usage-aware `pick_audio_bed`; shortlist demotes on-frame-text clips.
 - See `docs/overlay-craft.md`, `docs/reel-production-playbook.md`, and `scripts/produce_reel.py` (single reel; multi-bed → clean build).
 
+### 3c. Reference Reel Mode
+- Analysis and EDL generation go through the active `AIProvider` (`analyze_reference_reel` / `direct_reference_reel`).
+- Offline + Ollama EDL generation share `backend/services/reference_edl_builder.py` (shot sequence + assignments → validated EDL). Gemini still LLM-drafts then reconciles.
+- `ReferenceEDLService` falls back to `offline_template` when the primary provider cannot produce a reference EDL. See `docs/reference_reel_mode.md`.
+
 ### 4. Local Beat Synchronization
 - `backend/audio_offline.py` runs locally regardless of provider using `librosa` and `soundfile`.
 - Separates raw `beat_timestamps` from musically spaced `cut_timestamps` and detects `drop_timestamp` from onset/RMS energy peaks.

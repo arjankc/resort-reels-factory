@@ -1,20 +1,22 @@
 """Reference-inspired EDL generation orchestration."""
+from __future__ import annotations
+
 import logging
 from typing import Any
 
 from fastapi import HTTPException
-from pydantic import BaseModel
 
-from backend.config import get_settings
-from backend.providers.base import ProviderError
-from backend.providers.gemini_provider import GeminiProvider
-from backend.schemas import GenerateEDLResponse, EditDecisionList
 from backend.cache_store import CacheStore
+from backend.config import get_settings
+from backend.providers import get_provider
+from backend.providers.base import ProviderError
+from backend.schemas import GenerateEDLResponse
 from backend.services.media_library_service import MediaLibraryService
-from backend.services.reference_matching_service import ReferenceMatchingService
 from backend.services.reference_analysis_service import ReferenceAnalysisService
+from backend.services.reference_matching_service import ReferenceMatchingService
 
 logger = logging.getLogger(__name__)
+
 
 class ReferenceEDLService:
     def __init__(self, settings=None):
@@ -28,28 +30,36 @@ class ReferenceEDLService:
         project = self.matching_service.get_project(req.project_id)
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
-            
+
         profile = self.analysis_service.get_profile(project.profile_id)
         if not profile:
             raise HTTPException(status_code=404, detail="Profile not found")
-            
-        provider = GeminiProvider(self.settings)
-        
-        # Load all available clips
-        all_assets = self.library_service.list_assets()
+
+        # Load analyzed library clips (content hash == ClipManifest.clip_hash)
+        all_assets, _total = self.library_service.list_assets(
+            media_type="video",
+            available=True,
+            limit=500,
+        )
         clips = []
         for asset in all_assets:
-            if asset.media_type == "video" and asset.clip_hash:
-                manifest = self.cache_store.get_cached_clip(asset.clip_hash)
-                if manifest:
-                    clips.append(manifest)
-                    
+            manifest = self.cache_store.get_cached_clip(asset.sha256)
+            if manifest:
+                clips.append(manifest)
+
         # Load audio if selected
         audio_hash = req.audio_hash or project.audio_hash
         audio_map = None
         if audio_hash:
             audio_map = self.cache_store.get_cached_audio(audio_hash)
-            
+
+        provider_id = self.settings.ai_provider
+        provider = get_provider(
+            provider_id,
+            settings=self.settings,
+            cache_store=self.cache_store,
+        )
+
         try:
             edl = await provider.direct_reference_reel(
                 profile=profile,
@@ -60,17 +70,41 @@ class ReferenceEDLService:
                 target_duration=req.target_duration_sec,
                 brand_id=req.brand_id,
                 opening_text=req.opening_text,
-                closing_message=req.closing_message
+                closing_message=req.closing_message,
             )
-            edl.reference_profile_id = profile.profile_id
-            edl.reference_project_id = project.project_id
-        except ProviderError as e:
-            raise HTTPException(status_code=500, detail=str(e))
-            
-        # Return response
+        except (NotImplementedError, ProviderError) as primary_exc:
+            if provider_id == "offline_template":
+                raise HTTPException(status_code=500, detail=str(primary_exc)) from primary_exc
+            logger.warning(
+                "Reference EDL via %s failed (%s); falling back to offline_template",
+                provider_id,
+                primary_exc,
+            )
+            try:
+                offline = get_provider(
+                    "offline_template",
+                    settings=self.settings,
+                    cache_store=self.cache_store,
+                )
+                edl = await offline.direct_reference_reel(
+                    profile=profile,
+                    assignments=project.assignments,
+                    clips=clips,
+                    audio=audio_map,
+                    objective=req.objective,
+                    target_duration=req.target_duration_sec,
+                    brand_id=req.brand_id,
+                    opening_text=req.opening_text,
+                    closing_message=req.closing_message,
+                )
+            except (NotImplementedError, ProviderError) as fallback_exc:
+                raise HTTPException(status_code=500, detail=str(fallback_exc)) from fallback_exc
+
+        edl.reference_profile_id = profile.profile_id
+        edl.reference_project_id = project.project_id
+
         return GenerateEDLResponse(
             edl=edl,
             ai_summary=None,
-            selected_clip_hashes=[s.clip_hash for s in edl.segments]
+            selected_clip_hashes=[s.clip_hash for s in edl.segments],
         )
-

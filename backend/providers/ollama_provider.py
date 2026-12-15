@@ -8,6 +8,7 @@ import json
 import re
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import httpx
 from pydantic import ValidationError
@@ -630,4 +631,20 @@ class OllamaProvider(AIProvider):
         opening_text: str | None = None,
         closing_message: str | None = None,
     ) -> EditDecisionList:
-        raise NotImplementedError("Ollama provider does not support Reference EDL generation yet.")
+        # Shared deterministic builder until an Ollama-native reference EDL prompt ships.
+        from backend.services.reference_edl_builder import build_offline_reference_edl
+
+        return build_offline_reference_edl(
+            profile=profile,
+            assignments=assignments,
+            clips=clips,
+            audio=audio,
+            objective=objective,
+            target_duration=target_duration,
+            brand_id=brand_id,
+            opening_text=opening_text,
+            closing_message=closing_message,
+            provider="ollama",
+            model=self.settings.ollama_text_model,
+            settings=self.settings,
+        )
