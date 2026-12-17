@@ -36,8 +36,9 @@ def apply_viral_cut_overrides(vibe_cfg: dict[str, Any]) -> dict[str, Any]:
     """Force fast-montage densification while keeping campaign story/overlays."""
     cfg = dict(vibe_cfg)
     cfg["pacing"] = "fast_montage"
-    cfg["min_seg_sec"] = 1.05
-    cfg["max_seg_sec"] = 2.15
+    # ~6–9 cuts in 15s — punchy without micro-cut spam
+    cfg["min_seg_sec"] = 1.35
+    cfg["max_seg_sec"] = 2.6
     cfg["default_transitions"] = list(_VIRAL_TRANSITIONS)
     cfg["viral_cut"] = True
     guidance = str(cfg.get("guidance") or "").rstrip()
@@ -84,16 +85,12 @@ def plan_sfx_hits(
             _add(at, "impact", -6.0)
             continue
         if seg.transition in _SHOWCASE or seg.vfx == "flash":
-            # Whoosh slightly before the transition lands
-            _add(max(0.05, at - 0.08), "whoosh", -10.0)
-            _add(at, "impact", -9.0)
+            # One whoosh into showcase / flash — no stacked impact on the same beat
+            _add(max(0.05, at - 0.08), "whoosh", -11.0)
             continue
-        if seg.transition == "cut" and role in {"proof", "bridge"}:
-            # Every other hard cut gets a light impact so it isn't wall-to-wall SFX
-            if idx % 2 == 1:
-                _add(at, "impact", -12.0)
+        # Skip routine hard-cut impacts — viral batch QA found wall-to-wall SFX clutter
 
-    return hits[:48]
+    return hits[:8]
 
 
 def slot_role(
@@ -210,8 +207,8 @@ def reshape_boundaries_for_hook(
     energetic = pacing == "fast_montage" or (bpm is not None and bpm >= 125)
     calm = pacing == "slow_relaxed"
     # Viral densification: sub-1.2s hook; still leave a readable CTA close.
-    opener_target = 1.05 if pacing == "fast_montage" else (1.25 if energetic else (2.0 if calm else 1.6))
-    close_min = 1.7 if pacing == "fast_montage" else (2.0 if energetic else (2.6 if calm else 2.3))
+    opener_target = 1.35 if pacing == "fast_montage" else (1.25 if energetic else (2.0 if calm else 1.6))
+    close_min = 2.0 if pacing == "fast_montage" else (2.0 if energetic else (2.6 if calm else 2.3))
 
     out = [round(float(b), 3) for b in boundaries if b > 0]
     if not out:

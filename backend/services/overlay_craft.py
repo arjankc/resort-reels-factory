@@ -83,8 +83,20 @@ _ON_FRAME_TEXT_CUES = (
     # Editor / social export watermarks (Dec 2026 QA — CapCut IDs ship as failed posts)
     "capcut",
     "jostu_",
+    "sujal",
+    "sujal_editz",
+    "_editz",
     " - my day",
     "- my day",
+)
+
+# Clip hashes confirmed publish-blocked by frame QA (watermark / bad source).
+_PUBLISH_BLOCK_HASHES = frozenset(
+    {
+        # Outdoor bathtub balcony — burned-in `sujal_editz` (viral batch QA Dec 17)
+        "2b510c2bc349cb597bbf39816747f18767e44214dc23164db74fe3514a4dc815",
+        "7c1af8b806669049c6c7db094b21ba77711eca168d009c97a82728d95fcf1e7c",
+    }
 )
 
 # Other venues / halls that are not Treebones — hard-exclude from publish shortlists.
@@ -170,10 +182,15 @@ def clip_is_publish_blocker(clip: ClipManifest | None) -> bool:
     """Hard exclude: foreign venues or editor watermarks that survive polish."""
     if clip is None:
         return True
+    if clip.clip_hash in _PUBLISH_BLOCK_HASHES:
+        return True
     blob = _evidence_blob(clip)
     if clip_is_foreign_venue(clip):
         return True
-    if "capcut" in blob or "jostu_" in blob:
+    if any(tok in blob for tok in ("capcut", "jostu_", "sujal", "sujal_editz", "_editz")):
+        return True
+    # FBDownloader / third-party scrapes often carry burned-in handles
+    if "fbdownloader" in blob:
         return True
     return False
 

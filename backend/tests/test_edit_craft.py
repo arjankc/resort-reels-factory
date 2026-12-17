@@ -104,7 +104,7 @@ def test_viral_cut_overrides_force_fast_montage() -> None:
     )
     assert cfg["pacing"] == "fast_montage"
     assert cfg["viral_cut"] is True
-    assert cfg["max_seg_sec"] <= 2.2
+    assert cfg["max_seg_sec"] <= 2.7
     assert "Viral cut" in cfg["guidance"]
 
 
@@ -123,8 +123,9 @@ def test_fast_montage_beat_grid_is_dense() -> None:
     viral = build_beat_grid(audio, 15, "fast_montage", audio_start_sec=0.0)
     calm = build_beat_grid(audio, 15, "slow_relaxed", audio_start_sec=0.0)
     assert len(viral) >= len(calm)
-    assert viral[0] <= 1.3
+    assert viral[0] <= 1.6
     assert viral[-1] == 15.0
+    assert len(viral) <= 12  # avoid micro-cut spam on 15s viral cuts
 
 
 def test_plan_sfx_hits_on_viral_cuts() -> None:

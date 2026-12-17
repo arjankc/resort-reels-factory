@@ -592,12 +592,12 @@ def build_beat_grid(
     """Build target cumulative boundary timestamps (excluding 0.0) aligned to audio beats."""
     from backend.services.edit_craft import reshape_boundaries_for_hook
 
-    # Viral densification: ~7–10 cuts in 15s (scroll-stop without 15+ micro-cuts).
-    min_seg = 1.05 if pacing == "fast_montage" else (2.2 if pacing == "slow_relaxed" else 1.55)
-    max_seg = 2.15 if pacing == "fast_montage" else (4.6 if pacing == "slow_relaxed" else 3.4)
+    # Viral densification: ~6–9 cuts in 15s (scroll-stop without micro-cut spam).
+    min_seg = 1.35 if pacing == "fast_montage" else (2.2 if pacing == "slow_relaxed" else 1.55)
+    max_seg = 2.6 if pacing == "fast_montage" else (4.6 if pacing == "slow_relaxed" else 3.4)
     if audio.bpm and audio.bpm >= 130 and pacing != "slow_relaxed":
-        min_seg = min(min_seg, 0.95 if pacing == "fast_montage" else 1.2)
-        max_seg = min(max_seg, 2.0 if pacing == "fast_montage" else 2.9)
+        min_seg = min(min_seg, 1.2 if pacing == "fast_montage" else 1.2)
+        max_seg = min(max_seg, 2.4 if pacing == "fast_montage" else 2.9)
 
     # We shift the relevant cut timestamps back to 0.0 to match the audio trimming in FFmpeg.
     start = audio_start_sec
