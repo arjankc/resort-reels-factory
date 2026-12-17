@@ -154,6 +154,32 @@ def calculate_edl_duration(
     return round(max(0.0, total), 3)
 
 
+def segment_timeline_starts(
+    segments: list[EDLSegment],
+    fade_duration_sec: float = FADE_TRANSITION_SEC,
+) -> list[float]:
+    """Return output-timeline times when each segment becomes active (matches renderer)."""
+    if not segments:
+        return []
+    starts: list[float] = [0.0]
+    current_dur = segments[0].trim_end - segments[0].trim_start
+    for idx in range(1, len(segments)):
+        seg = segments[idx]
+        seg_dur = seg.trim_end - seg.trim_start
+        prev_dur = segments[idx - 1].trim_end - segments[idx - 1].trim_start
+        if is_overlap_transition(seg.transition):
+            nominal = overlap_duration_for_transition(seg.transition, fade_duration_sec=fade_duration_sec)
+            ratio = overlap_ratio_for_transition(seg.transition)
+            overlap = min(nominal, prev_dur * ratio, seg_dur * ratio)
+            offset = max(0.0, round(current_dur - overlap, 4))
+            starts.append(offset)
+            current_dur = current_dur + seg_dur - overlap
+        else:
+            starts.append(round(current_dur, 4))
+            current_dur = current_dur + seg_dur
+    return starts
+
+
 # ---------------------------------------------------------------------------
 # AI-facing Draft Schemas (never trusted for hashes, filenames, or durations)
 # ---------------------------------------------------------------------------
@@ -332,6 +358,16 @@ class KaraokeWord(BaseModel):
         return self
 
 
+class SfxHit(BaseModel):
+    """Beat-synced whoosh/impact layered under the music bed at render time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    at_sec: float = Field(ge=0.0, le=180.0)
+    kind: Literal["whoosh", "impact"] = "impact"
+    gain_db: float = Field(default=-8.0, ge=-40.0, le=0.0)
+
+
 class EditDecisionList(BaseModel):
     """Validated, editable, and template-reusable Edit Decision List."""
 
@@ -348,6 +384,8 @@ class EditDecisionList(BaseModel):
     segments: list[EDLSegment] = Field(min_length=1)
     karaoke_enabled: bool = False
     karaoke_words: list[KaraokeWord] = Field(default_factory=list, max_length=2000)
+    sfx_hits: list[SfxHit] = Field(default_factory=list, max_length=64)
+    viral_cut: bool = False
 
     # Server / Template Metadata
     audio_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -607,6 +645,8 @@ class GenerateEDLRequest(BaseModel):
     auto_select_clips: bool = False
     # When true and audio_hash is omitted, server picks a fresh music bed
     auto_select_audio: bool = False
+    # Dense jump cuts + flash/whoosh/impact SFX; keeps campaign story/overlays
+    viral_cut: bool = False
 
     @model_validator(mode="after")
     def require_clips_or_auto_select(self) -> GenerateEDLRequest:

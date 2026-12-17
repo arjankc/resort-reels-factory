@@ -117,6 +117,10 @@ class Settings(BaseSettings):
         return self.data_path / "library"
 
     @property
+    def library_sfx_dir(self) -> Path:
+        return self.data_path / "library" / "resources" / "sfx"
+
+    @property
     def library_index_path(self) -> Path:
         return self.library_dir / "index.json"
 
@@ -226,6 +230,7 @@ class Settings(BaseSettings):
             self.cache_templates_dir,
             self.cache_archive_dir,
             self.library_dir,
+            self.library_sfx_dir,
             self.library_assets_dir,
             self.library_scan_jobs_dir,
             self.library_analysis_dir,

@@ -69,12 +69,35 @@ POST /api/generate-edl
 
 ## New music intake
 
-When files land in `data/uploads/audio/`:
+**Drop new beds here first:** `data/library/resources/music/`  
+(`.mp3`, `.wav`, or soundtrack `.mp4`/`.mov` — then **Scan → Treebones Music** in Media Library, or `POST /api/library/sources/treebones-music/scan?full_verify=true`.)
 
-1. SHA-256 the file.
-2. Run offline beat detection (`analyze_audio_offline`) and save `AudioBeatMap`.
-3. Ensure `uploads/audio/<hash>.<ext>` exists (copy/rename) and upsert the library audio index entry.
-4. Confirm `CacheStore.resolve_audio_file(hash)` returns a path before generate-edl.
+For hashed upload-style beds (`resolve_audio_file` path):
+
+1. File lands in `data/uploads/audio/` (or is copied there after scan).
+2. SHA-256 the file.
+3. Run offline beat detection (`analyze_audio_offline`) and save `AudioBeatMap`.
+4. Ensure `uploads/audio/<hash>.<ext>` exists (copy/rename) and upsert the library audio index entry.
+5. Confirm `CacheStore.resolve_audio_file(hash)` returns a path before generate-edl.
+
+## Viral cut mode
+
+Opt-in denser jump cuts + whoosh/impact SFX under the music bed (calm Treebones campaigns stay default).
+
+```http
+POST /api/generate-edl
+{
+  "vibe": "Treebones: Day at Your Pace",
+  "brand_id": "treebones",
+  "provider": "offline_template",
+  "viral_cut": true,
+  ...
+}
+```
+
+Batch: `clean_build_reels.py --viral-cut`
+
+SFX overrides (optional cleared WAVs): `data/library/resources/sfx/whoosh.wav` and `impact.wav`. Procedural defaults generate on first render if missing.
 
 ## Clean batch build (one reel per bed)
 
@@ -90,6 +113,30 @@ When shipping a full set for all analyzed music beds:
 5. Finals land as `data/outputs/edl_clean_XX_<audio8>.mp4`.
 
 Prefer `offline_template` for the batch generate step (Cloudflare tunnels often 524 on long Ollama EDL prompts). Decision log: [`reel-batch-decisions.md`](./reel-batch-decisions.md).
+
+### Second pass (new unique clips)
+
+```text
+PYTHONPATH=. backend/.venv/Scripts/python.exe data/tool_sandbox/clean_build_reels.py ^
+  --out data/tool_sandbox/clean_build_v2 ^
+  --exclude-summary data/tool_sandbox/clean_build/summary.json ^
+  --edl-prefix edl_v2 ^
+  --include-images ^
+  --note "clean_build_v2 second pass Dec 2026"
+```
+
+Excludes first-pass `used_clip_hashes` only. `--include-images` fills headroom with analyzed stills (safe after renderer TV-range / 48 kHz fix). Finals: `data/outputs/edl_v2_XX_<audio8>.mp4`.
+
+### Pack for Meta / TikTok
+
+Re-encodes to TV-range `yuv420p` + 48 kHz AAC, writes captions + covers into `post_queue/`:
+
+```text
+PYTHONPATH=. backend/.venv/Scripts/python.exe scripts/pack_post_queue.py ^
+  --from-summary data/tool_sandbox/clean_build_v2/summary.json --start-index 4
+```
+
+Still-image / full-range encode fix lives in `backend/renderer.py` (force `colorspace=…:range=tv`, `aresample=48000`, explicit bt709/tv tags).
 
 ## Related
 

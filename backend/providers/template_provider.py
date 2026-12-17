@@ -42,11 +42,12 @@ from backend.services.media_usage import usage_penalty
 
 # Offline transition patterns only; story copy lives in edl_service.VIBE_DIRECTIONS.
 BUILTIN_TRANSITIONS: dict[str, list[str]] = {
-    "POV: Hidden Luxury Escape": ["cut", "slide", "zoom_in", "circleopen", "wipe"],
-    "Fast Beat-Drop Montage": ["cut", "cut", "zoom_in", "wipe", "zoom_out"],
-    "Cozy Slow Morning": ["cut", "fade", "fadeblack", "slide", "zoom_in"],
-    "Food and Sunset Highlights": ["cut", "wipe", "zoom_in", "circleopen", "slide"],
-    "Nature and Relaxation": ["cut", "fade", "fadeblack", "zoom_out", "slide"],
+    # Opener is forced to cut in edit_craft; recipes drive mid/close variety.
+    "POV: Hidden Luxury Escape": ["cut", "slide", "cut", "wipe", "zoom_in", "circleopen", "fadeblack"],
+    "Fast Beat-Drop Montage": ["cut", "cut", "zoom_in", "wipe", "cut", "zoom_out", "cut"],
+    "Cozy Slow Morning": ["cut", "fade", "slide", "fadeblack", "zoom_in", "fade"],
+    "Food and Sunset Highlights": ["cut", "wipe", "cut", "zoom_in", "circleopen", "slide", "fade"],
+    "Nature and Relaxation": ["cut", "fade", "slide", "fadeblack", "zoom_out", "slide"],
 }
 
 
@@ -215,17 +216,29 @@ class TemplateProvider(AIProvider):
         clip: ClipManifest,
         preferred_scenes: list[str],
         desired_scene: str | None = None,
+        *,
+        vibe_cfg: dict | None = None,
     ) -> tuple[float, int]:
-        score = float(clip.hook_score) * 2.0
-        tag = clip.scene_tag.lower()
-        if desired_scene and tag == desired_scene.lower():
-            score += 18.0
-        elif tag in preferred_scenes:
-            rank_bonus = (len(preferred_scenes) - preferred_scenes.index(tag)) * 2.5
-            score += rank_bonus
-        if clip.analyzed or clip.manually_tagged:
-            score += 3.0
-        return score, clip.hook_score
+        from backend.services.clip_curator import score_clip_for_vibe
+        from backend.services.overlay_craft import (
+            vibe_suggests_coffee,
+            vibe_suggests_engagement,
+            vibe_suggests_food,
+            vibe_suggests_friends,
+            vibe_suggests_nature,
+        )
+
+        cfg = vibe_cfg or {}
+        return score_clip_for_vibe(
+            clip,
+            preferred_scenes,
+            desired_scene=desired_scene,
+            engagement_mode=vibe_suggests_engagement(cfg),
+            coffee_mode=vibe_suggests_coffee(cfg),
+            food_mode=vibe_suggests_food(cfg),
+            friends_mode=vibe_suggests_friends(cfg),
+            nature_mode=vibe_suggests_nature(cfg),
+        )
 
     def _remap_template_preferences(
         self,
@@ -261,15 +274,17 @@ class TemplateProvider(AIProvider):
         template_id: str | None = None,
         brand_id: str | None = None,
         avoid_clip_hashes: list[str] | None = None,
+        viral_cut: bool = False,
     ) -> EditDecisionList:
         from backend.services.media_usage import timeline_avoid_penalty
 
         norm_vibe, vibe_cfg, _brand = resolve_creative_direction(
-            vibe, brand_id=brand_id, settings=self.settings
+            vibe, brand_id=brand_id, settings=self.settings, viral_cut=viral_cut
         )
-        transitions = BUILTIN_TRANSITIONS.get(
-            norm_vibe,
-            list(vibe_cfg.get("default_transitions") or BUILTIN_TRANSITIONS["POV: Hidden Luxury Escape"]),
+        transitions = list(
+            vibe_cfg.get("default_transitions")
+            or BUILTIN_TRANSITIONS.get(norm_vibe)
+            or BUILTIN_TRANSITIONS["POV: Hidden Luxury Escape"]
         )
         preferred_scenes: list[str] = list(vibe_cfg.get("preferred_scenes") or [])
         avoid_set = {h for h in (avoid_clip_hashes or []) if h}
@@ -309,6 +324,15 @@ class TemplateProvider(AIProvider):
             target_duration,
             explicit_start=audio_start_sec,
         )
+        from backend.services.edit_craft import (
+            estimate_drop_index,
+            opener_hook_boost,
+            pick_transition_for_slot,
+            pick_vfx_for_slot,
+            plan_sfx_hits,
+            slot_role,
+        )
+
         boundaries = build_beat_grid(audio, target_duration, vibe_cfg["pacing"], start_sec)
 
         # Choose clips per boundary slot, maximizing scene diversity & avoiding adjacent repeats
@@ -318,16 +342,25 @@ class TemplateProvider(AIProvider):
         segments: list[EDLSegment] = []
         prev_hash: str | None = None
         prev_end = 0.0
-
-        drop_idx: int | None = None
-        if audio.drop_timestamp is not None and 1.0 < audio.drop_timestamp < target_duration - 1.0:
-            drop_idx = min(range(len(boundaries)), key=lambda i: abs(boundaries[i] - audio.drop_timestamp))
+        prev_transition: str | None = None
+        pacing = str(vibe_cfg.get("pacing") or "medium_cinematic")
+        drop_idx = estimate_drop_index(boundaries, audio.drop_timestamp, start_sec)
+        n_segments = len(boundaries)
 
         for idx, boundary_end in enumerate(boundaries):
             seg_dur = max(0.8, boundary_end - prev_end)
             prev_end = boundary_end
 
-            transition: TransitionType = template_transitions[idx % len(template_transitions)]
+            role = slot_role(idx, n_segments, drop_idx=drop_idx)
+            transition: TransitionType = pick_transition_for_slot(
+                idx,
+                n_segments,
+                pacing=pacing,
+                bpm=audio.bpm,
+                drop_idx=drop_idx,
+                recipe=list(template_transitions) if template_transitions else None,
+                prev_transition=prev_transition,
+            )
             if idx == 0 and is_overlap_transition(transition):
                 transition = "cut"
 
@@ -341,13 +374,14 @@ class TemplateProvider(AIProvider):
             desired_scene = desired_scenes[idx] if idx < len(desired_scenes) else None
 
             def rank_key(c: ClipManifest) -> tuple[float, int]:
-                base_score, hook = self._score_clip_for_vibe(c, preferred_scenes, desired_scene)
+                base_score, hook = self._score_clip_for_vibe(
+                    c, preferred_scenes, desired_scene, vibe_cfg=vibe_cfg
+                )
                 repeat_penalty = used_counts[c.clip_hash] * 8.0
                 history_penalty = usage_penalty(historical.get(c.clip_hash))
                 avoid_penalty = timeline_avoid_penalty(c.clip_hash, avoid_set)
                 adjacent_penalty = 50.0 if (len(clips) > 1 and c.clip_hash == prev_hash) else 0.0
-                # Put strongest hook clip first or right at the musical drop
-                hook_boost = float(hook) * 1.5 if (idx == 0 or idx == drop_idx) else 0.0
+                hook_boost = opener_hook_boost(hook, idx, drop_idx)
                 return (
                     base_score
                     + hook_boost
@@ -370,23 +404,17 @@ class TemplateProvider(AIProvider):
 
             trim_start, trim_end = clamp_segment_to_clip(chosen, raw_dur, preferred_start=pref_start)
             raw_overlay = template_overlays[idx] if idx < len(template_overlays) else ""
+            # Opener always gets a hook line when the pool has one; fillers stay empty.
             overlay_text = grounded_overlay_for_clip(
                 raw_overlay,
                 chosen,
                 phrase_pool=[p for p in template_overlays if p.strip()],
-                allow_empty=idx > 0,
+                allow_empty=idx > 0 and role != "drop",
             )
 
-            vfx: SegmentVfx = "none"
-            if idx == drop_idx and vibe_cfg.get("pacing") == "fast_montage":
-                vfx = "flash"
-            elif idx > 0 and norm_vibe in {
-                "Cozy Slow Morning",
-                "Nature and Relaxation",
-                "Food and Sunset Highlights",
-                "POV: Hidden Luxury Escape",
-            } and idx % 2 == 1:
-                vfx = "warm_grade"
+            vfx: SegmentVfx = pick_vfx_for_slot(
+                idx, role=role, pacing=pacing, clip=chosen
+            )
 
             segments.append(
                 EDLSegment(
@@ -397,9 +425,10 @@ class TemplateProvider(AIProvider):
                     transition=transition,
                     vfx=vfx,
                     overlay_text=overlay_text,
-                    text_position=chosen.text_safe_zone,
+                    text_position=chosen.text_safe_zone if idx > 0 else "top",
                 )
             )
+            prev_transition = transition
 
         # Fine-tune final segment if clip duration allows landing squarely on target_duration
         total = calculate_edl_duration(segments)
@@ -413,6 +442,9 @@ class TemplateProvider(AIProvider):
 
         notes = check_vibe_scene_notes(clips, norm_vibe) + extra_notes
         edl_id = f"edl_{uuid4().hex[:12]}"
+        is_viral = bool(viral_cut or vibe_cfg.get("viral_cut") or pacing == "fast_montage")
+        if is_viral:
+            notes.append("Viral cut: denser beat grid + whoosh/impact SFX under the bed.")
 
         segments, hook_caption, social_caption, hashtags = sanitize_story_copy(
             segments=segments,
@@ -421,6 +453,13 @@ class TemplateProvider(AIProvider):
             hashtags=list(vibe_cfg.get("hashtags") or []),
             clips=clips,
             vibe_cfg=vibe_cfg,
+        )
+
+        sfx_hits = plan_sfx_hits(
+            segments,
+            pacing=pacing,
+            drop_idx=drop_idx,
+            viral_cut=is_viral,
         )
 
         return EditDecisionList(
@@ -433,6 +472,8 @@ class TemplateProvider(AIProvider):
             social_post_caption=social_caption,
             hashtags=hashtags,
             segments=segments,
+            sfx_hits=sfx_hits,
+            viral_cut=is_viral,
             audio_hash=audio.audio_hash,
             audio_start_sec=start_sec,
             is_saved_template=False,

@@ -66,12 +66,12 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "medium_cinematic",
         "min_seg_sec": 2.0,
         "max_seg_sec": 4.5,
-        "default_transitions": ["cut", "slide", "zoom_in", "circleopen", "wipe"],
+        "default_transitions": ["cut", "slide", "cut", "wipe", "zoom_in", "circleopen", "fadeblack"],
         "guidance": (
             "Aspirational and immersive hospitality reveal. Structure: HOOK (0-2s strongest visual) -> "
             "PROOF (spaces/amenities) -> FEELING (sunset/detail) -> soft CTA overlay. "
-            "Open hard-cut on the highest hook_score clip; mix slide/wipe/circleopen sparingly; "
-            "use warm_grade on amenity proof beats; punchy 2-5 word overlays."
+            "Open hard-cut on the highest hook_score clip; cut-heavy mid with one showcase wipe/slide; "
+            "fadeblack close; warm_grade on amenity proof; punchy 2-5 word overlays."
         ),
         "template_name": "Luxury Escape Seed Recipe",
         "hook_caption": "POV: You found your quiet escape",
@@ -84,11 +84,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "fast_montage",
         "min_seg_sec": 1.1,
         "max_seg_sec": 2.6,
-        "default_transitions": ["cut", "zoom_in", "wipe", "zoom_out", "cut"],
+        "default_transitions": ["cut", "cut", "zoom_in", "wipe", "cut", "zoom_out", "cut"],
         "guidance": (
             "High-energy viral montage. Structure: HOOK -> rapid PROOF cuts on beats -> DROP visual -> CTA. "
-            "First 1.5s must be the highest hook_score clip with a 2-4 word ALL-CAPS style overlay. "
-            "Prefer hard cuts and zoom_in/zoom_out; wipe or circleopen at the drop; "
+            "First ~1.2s must be the highest hook_score clip with a 2-4 word hook overlay. "
+            "Prefer hard cuts and zoom_in/zoom_out; wipe at the drop; "
             "set vfx=flash on the drop hit; keep most overlays empty on filler cuts."
         ),
         "template_name": "Fast Beat-Drop Montage Recipe",
@@ -102,11 +102,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "slow_relaxed",
         "min_seg_sec": 2.8,
         "max_seg_sec": 5.2,
-        "default_transitions": ["fade", "fadeblack", "slide", "zoom_in"],
+        "default_transitions": ["cut", "fade", "slide", "fadeblack", "zoom_in", "fade"],
         "guidance": (
-            "Relaxed morning atmosphere with soft fades/fadeblack/slides, calm visual progression, and sparse text. "
-            "Still open with the strongest cozy hook (coffee/light/view); prioritize room, food, nature; "
-            "prefer vfx=warm_grade on lingering amenity shots."
+            "Relaxed morning atmosphere with soft fades/fadeblack/slides after a hard-cut hook. "
+            "Open with the strongest cozy hook (coffee/light/view); prioritize room, food, nature; "
+            "prefer vfx=warm_grade on lingering amenity shots; linger on the close."
         ),
         "template_name": "Cozy Slow Morning Recipe",
         "hook_caption": "Mornings like this",
@@ -119,11 +119,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "medium_warm",
         "min_seg_sec": 1.8,
         "max_seg_sec": 3.8,
-        "default_transitions": ["cut", "wipe", "zoom_in", "circleopen", "slide"],
+        "default_transitions": ["cut", "wipe", "cut", "zoom_in", "circleopen", "slide", "fade"],
         "guidance": (
             "Warm evening hospitality story: food close-ups -> dining atmosphere -> sunset/fire. "
-            "Open on the most appetizing or golden-hour hook; factual inviting overlays only; never invent dishes; "
-            "use warm_grade on food/sunset beats and circleopen or fadeblack for peak golden hour."
+            "Open hard-cut on the most appetizing or golden-hour hook; factual inviting overlays only; never invent dishes; "
+            "use warm_grade on food/sunset beats and circleopen or fade for peak golden hour."
         ),
         "template_name": "Food & Sunset Highlights Recipe",
         "hook_caption": "Golden hour & table views",
@@ -136,11 +136,11 @@ VIBE_DIRECTIONS: dict[str, dict] = {
         "pacing": "slow_relaxed",
         "min_seg_sec": 2.6,
         "max_seg_sec": 4.8,
-        "default_transitions": ["fade", "fadeblack", "slide", "zoom_out"],
+        "default_transitions": ["cut", "fade", "slide", "fadeblack", "zoom_out", "slide"],
         "guidance": (
             "Restorative nature and wellness pacing. Favor serene landscapes, water, spa, and firelight. "
-            "Gentle fades/fadeblack/slides and zoom_out reveals; uncluttered short overlays; "
-            "warm_grade on spa/nature proof; still protect a strong opening landscape hook."
+            "Hard-cut hook then gentle fades/fadeblack/slides and zoom_out reveals; uncluttered short overlays; "
+            "warm_grade on spa/nature proof; protect a strong opening landscape hook."
         ),
         "template_name": "Nature & Relaxation Recipe",
         "hook_caption": "Breathe in the quiet",
@@ -163,8 +163,12 @@ def resolve_creative_direction(
     vibe: str,
     brand_id: str | None = None,
     settings: Settings | None = None,
+    *,
+    viral_cut: bool = False,
 ) -> tuple[str, dict, BrandProfile | None]:
     """Resolve vibe config, optionally merging a local brand pack campaign + prompt block."""
+    from backend.services.edit_craft import apply_viral_cut_overrides
+
     brand = load_brand(brand_id, settings)
     cleaned = vibe.strip()
     if brand:
@@ -179,6 +183,8 @@ def resolve_creative_direction(
                 vibe_cfg["avoid_phrases"] = list(brand.avoid_phrases)
                 if not vibe_cfg.get("hashtags") and brand.hashtag_preferences:
                     vibe_cfg["hashtags"] = list(brand.hashtag_preferences[:8])
+                if viral_cut:
+                    vibe_cfg = apply_viral_cut_overrides(vibe_cfg)
                 return campaign.name, vibe_cfg, brand
 
     norm, vibe_cfg = get_vibe_config(vibe)
@@ -190,6 +196,8 @@ def resolve_creative_direction(
             vibe_cfg["guidance"] = f"{guidance}\n\n{brand_block}".strip()
         vibe_cfg["brand_prompt_block"] = brand.prompt_block
         vibe_cfg["avoid_phrases"] = list(brand.avoid_phrases)
+    if viral_cut:
+        vibe_cfg = apply_viral_cut_overrides(vibe_cfg)
     return norm, vibe_cfg, brand
 
 
@@ -407,7 +415,12 @@ def grounded_overlay_for_clip(
         return ""
     if candidate and candidate.lower() not in avoid:
         return candidate
-    return "Take a break"
+    # Never default to another campaign's CTA ("Take a break") — use a neutral brand line.
+    for phrase in phrase_pool:
+        p = phrase.strip()
+        if p and p.lower() not in avoid and p.lower() != "take a break":
+            return p
+    return "Find your pace"
 
 
 def sanitize_story_copy(
@@ -577,8 +590,14 @@ def build_beat_grid(
     audio_start_sec: float = 0.0,
 ) -> list[float]:
     """Build target cumulative boundary timestamps (excluding 0.0) aligned to audio beats."""
-    min_seg = 1.1 if pacing == "fast_montage" else (2.6 if pacing == "slow_relaxed" else 1.8)
-    max_seg = 2.6 if pacing == "fast_montage" else (5.0 if pacing == "slow_relaxed" else 3.8)
+    from backend.services.edit_craft import reshape_boundaries_for_hook
+
+    # Viral densification: ~7–10 cuts in 15s (scroll-stop without 15+ micro-cuts).
+    min_seg = 1.05 if pacing == "fast_montage" else (2.2 if pacing == "slow_relaxed" else 1.55)
+    max_seg = 2.15 if pacing == "fast_montage" else (4.6 if pacing == "slow_relaxed" else 3.4)
+    if audio.bpm and audio.bpm >= 130 and pacing != "slow_relaxed":
+        min_seg = min(min_seg, 0.95 if pacing == "fast_montage" else 1.2)
+        max_seg = min(max_seg, 2.0 if pacing == "fast_montage" else 2.9)
 
     # We shift the relevant cut timestamps back to 0.0 to match the audio trimming in FFmpeg.
     start = audio_start_sec
@@ -594,7 +613,7 @@ def build_beat_grid(
     # Extend beat grid using BPM if audio track is shorter than target_duration
     if (not raw_cuts or raw_cuts[-1] < target_duration - min_seg) and audio.bpm and audio.bpm > 20:
         beat_sec = 60.0 / audio.bpm
-        step_beats = 2 if pacing == "fast_montage" else (6 if pacing == "slow_relaxed" else 4)
+        step_beats = 1 if pacing == "fast_montage" else (6 if pacing == "slow_relaxed" else 4)
         interval = max(min_seg, min(max_seg, beat_sec * step_beats))
         cursor = raw_cuts[-1] + interval if raw_cuts else interval
         while cursor <= target_duration + 0.25:
@@ -631,7 +650,12 @@ def build_beat_grid(
     else:
         selected[-1] = float(target_duration)
 
-    return selected
+    return reshape_boundaries_for_hook(
+        selected,
+        float(target_duration),
+        pacing,
+        bpm=audio.bpm,
+    )
 
 
 def clamp_segment_to_clip(
@@ -685,7 +709,11 @@ def _apply_default_hit_vfx(
 
     pacing = str(vibe_cfg.get("pacing") or "")
     drop_idx: int | None = None
-    if audio.drop_timestamp is not None and pacing == "fast_montage":
+    if audio.drop_timestamp is not None and pacing in {
+        "fast_montage",
+        "medium_warm",
+        "medium_cinematic",
+    }:
         # Approximate timeline midpoints to find the nearest segment to the drop.
         t = 0.0
         best_i = 1
@@ -699,11 +727,23 @@ def _apply_default_hit_vfx(
             t += seg.trim_end - seg.trim_start
         drop_idx = best_i
 
-    warm_scenes = {"food", "dining", "spa", "room_view", "sunset", "nature", "architecture", "pool"}
+    warm_scenes = {
+        "food",
+        "dining",
+        "spa",
+        "room_view",
+        "sunset",
+        "nature",
+        "architecture",
+        "pool",
+        "mountain_view",
+    }
     out: list[EDLSegment] = []
     for i, seg in enumerate(segments):
         vfx: SegmentVfx = "none"
-        if drop_idx is not None and i == drop_idx:
+        if i == 0:
+            vfx = "none"
+        elif drop_idx is not None and i == drop_idx:
             vfx = "flash"
         elif i > 0 and i % 2 == 1:
             clip = clips_by_hash.get(seg.clip_hash)

@@ -290,6 +290,21 @@ class ReelRenderer:
             audio_start_opt = ["-ss", str(edl.audio_start_sec)] if getattr(edl, "audio_start_sec", 0.0) > 0.0 else []
             cmd.extend(["-stream_loop", "-1"] + audio_start_opt + ["-i", str(audio_path)])
 
+            # Optional whoosh/impact SFX inputs (N+1 …)
+            sfx_hits = list(getattr(edl, "sfx_hits", None) or [])
+            sfx_input_indices: list[tuple[int, float, float]] = []  # (ffmpeg_idx, at_sec, gain_db)
+            if sfx_hits:
+                from backend.services.sfx_pack import resolve_sfx_path
+
+                for hit in sfx_hits[:48]:
+                    try:
+                        sfx_path = resolve_sfx_path(hit.kind, self.settings)
+                    except Exception:
+                        logger.warning("Skipping SFX hit %s: unresolved pack", hit.kind, exc_info=True)
+                        continue
+                    cmd.extend(["-i", str(sfx_path)])
+                    sfx_input_indices.append((len(edl.segments) + 1 + len(sfx_input_indices), float(hit.at_sec), float(hit.gain_db)))
+
             filter_chains: list[str] = []
             seg_durations: list[float] = []
 
@@ -310,7 +325,9 @@ class ReelRenderer:
                         f"s={out_w}x{out_h}:fps={out_fps}",
                         "setsar=1",
                         f"fps={out_fps}",
+                        # Still sources often mark full-range JPEG; force TV-range yuv420p for VLC/Meta.
                         "format=yuv420p",
+                        "colorspace=bt709:iall=bt709:fast=1:range=tv",
                         "setpts=PTS-STARTPTS",
                     ]
                 else:
@@ -322,6 +339,7 @@ class ReelRenderer:
                         "setsar=1",
                         f"fps={out_fps}",
                         "format=yuv420p",
+                        "colorspace=bt709:iall=bt709:fast=1:range=tv",
                         "setpts=PTS-STARTPTS",
                     ]
 
@@ -340,7 +358,9 @@ class ReelRenderer:
                             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                             f"s={out_w}x{out_h}:fps={out_fps}"
                         )
-                        filters.append("setsar=1,format=yuv420p,setpts=PTS-STARTPTS")
+                        filters.append(
+                            "setsar=1,format=yuv420p,colorspace=bt709:iall=bt709:fast=1:range=tv,setpts=PTS-STARTPTS"
+                        )
 
                 filters.extend(_segment_vfx_filters(getattr(seg, "vfx", "none") or "none"))
 
@@ -412,15 +432,38 @@ class ReelRenderer:
                 filter_chains.append(f"{current_label}ass='{escaped_ass}'{next_label}")
                 current_label = next_label
 
-            # Trim, loudness-normalize, then fade out music track
+            # Trim, loudness-normalize, fade music; optionally amix whoosh/impact under the bed
             final_dur = round(current_dur, 4)
             fade_d = min(1.0, max(0.2, final_dur * 0.35))
             fade_st = max(0.0, round(final_dur - fade_d, 4))
+            music_label = "[amusic]" if sfx_input_indices else "[aout]"
             filter_chains.append(
                 f"[{audio_input_idx}:a]atrim=0:{final_dur:.4f},asetpts=PTS-STARTPTS,"
                 f"loudnorm=I=-14:TP=-1.5:LRA=11,"
-                f"afade=t=out:st={fade_st:.4f}:d={fade_d:.4f}[aout]"
+                f"aresample=48000,"
+                f"afade=t=out:st={fade_st:.4f}:d={fade_d:.4f}{music_label}"
             )
+            if sfx_input_indices:
+                sfx_labels: list[str] = []
+                for i, (inp_idx, at_sec, gain_db) in enumerate(sfx_input_indices):
+                    delay_ms = max(0, int(round(at_sec * 1000.0)))
+                    vol = 10 ** (gain_db / 20.0)
+                    lab = f"[asfx{i}]"
+                    # Pad to full duration so amix durations align; adelay then volume.
+                    filter_chains.append(
+                        f"[{inp_idx}:a]aformat=sample_rates=48000:channel_layouts=mono,"
+                        f"volume={vol:.4f},"
+                        f"adelay={delay_ms}|{delay_ms},"
+                        f"apad=whole_dur={final_dur:.4f},atrim=0:{final_dur:.4f},"
+                        f"asetpts=PTS-STARTPTS{lab}"
+                    )
+                    sfx_labels.append(lab)
+                n_mix = 1 + len(sfx_labels)
+                inputs = "[amusic]" + "".join(sfx_labels)
+                # Music stays dominant; SFX are short hits (normalize durations, no dropout).
+                filter_chains.append(
+                    f"{inputs}amix=inputs={n_mix}:duration=first:dropout_transition=0:normalize=0[aout]"
+                )
 
             filter_complex = ";".join(filter_chains)
             cmd.extend(
@@ -439,10 +482,20 @@ class ReelRenderer:
                     "medium",
                     "-pix_fmt",
                     "yuv420p",
+                    "-colorspace",
+                    "bt709",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-color_range",
+                    "tv",
                     "-r",
                     str(out_fps),
                     "-c:a",
                     "aac",
+                    "-ar",
+                    "48000",
                     "-b:a",
                     "192k",
                     "-movflags",

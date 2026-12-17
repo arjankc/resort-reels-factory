@@ -548,12 +548,13 @@ class GeminiProvider(AIProvider):
         brand_id: str | None = None,
         audio_start_sec: float | None = None,
         avoid_clip_hashes: list[str] | None = None,
+        viral_cut: bool = False,
     ) -> EditDecisionList:
         del template_id
         self._enforce_budget()
         client = self._require_client()
         norm_vibe, vibe_cfg, brand = resolve_creative_direction(
-            vibe, brand_id=brand_id, settings=self.settings
+            vibe, brand_id=brand_id, settings=self.settings, viral_cut=viral_cut
         )
         brand_section = format_brand_context(brand)
         asset_hashes = [c.clip_hash for c in clips] + [audio.audio_hash]
@@ -713,7 +714,9 @@ class GeminiProvider(AIProvider):
             )
             raise ProviderError("gemini", f"Gemini EDL generation failed: {exc}", status_code=502) from exc
 
-        return reconcile_edl_draft(
+        from backend.services.edit_craft import attach_viral_sfx
+
+        edl = reconcile_edl_draft(
             draft,
             clips=clips,
             audio=audio,
@@ -725,4 +728,11 @@ class GeminiProvider(AIProvider):
             brand_id=brand_id,
             avoid_clip_hashes=list(avoid_set),
             audio_start_sec=audio_start_sec,
+        )
+        return attach_viral_sfx(
+            edl,
+            pacing=str(vibe_cfg.get("pacing") or "medium_cinematic"),
+            viral_cut=viral_cut or bool(vibe_cfg.get("viral_cut")),
+            drop_timestamp=audio.drop_timestamp,
+            audio_start_sec=float(audio_start_sec or 0.0),
         )

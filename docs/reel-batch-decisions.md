@@ -61,11 +61,49 @@ Success criteria in `summary.json`:
 - `unique_phrases == phrase_slots`
 - no overlay on `clip_has_on_frame_text` clips
 
+## Second pass (Dec 2026)
+
+Script flags: `--out clean_build_v2 --exclude-summary clean_build/summary.json --edl-prefix edl_v2 --include-images`.
+
+| Decision | Choice | Why |
+|----------|--------|-----|
+| Exclude | Prior `used_clip_hashes` only | Unused shortlist leftovers are fair game |
+| Stills | `--include-images` | Video-only pool was too thin after pass 1 (~32 unused videos); 155 unused stills |
+| Encode | Renderer TV-range + 48 kHz **and** `scripts/pack_post_queue.py` | Still-heavy renders still need API process reload to pick up `renderer.py`; packer is the posting safety net |
+| Queue | Replaced after QA — see `clean_build_v2/QA_VERDICT.md` | Raw v2 had wrong-campaign / CapCut / foreign-venue failures |
+
+### Factory hardening (post-QA)
+
+| Rule | Where |
+|------|--------|
+| Hard-exclude CapCut / `jostu_` / Chisapani seminar hall | `overlay_craft.clip_is_publish_blocker` → curator + clean_build pool |
+| No on-frame-text fillers | `clean_build_reels.shortlist` |
+| Coffee / food / friends evidence pin + demote off-campaign food | `clip_curator` + clean_build shortlist |
+| Campaign overlay banks (coffee ≠ food lines) | `clean_build_reels.CAMPAIGN_BANK` |
+| Template timeline scoring uses same curator modes | `template_provider._score_clip_for_vibe` |
+
+### Viral edit craft (Dec 2026)
+
+| Rule | Where |
+|------|--------|
+| Hard-cut opener; short first beat (~1.2–2.0s) | `edit_craft` + `build_beat_grid` reshape |
+| Cut-heavy mid, one showcase wipe/slide, soft close | `pick_transition_for_slot` |
+| No stacked xfades | skip overlap if previous was overlap |
+| Flash on drop; warm_grade on amenity proof; never on opener | `pick_vfx_for_slot` |
+| Stronger hook ranking for slot 0 / drop | `opener_hook_boost` |
+| Treebones campaigns cut-first recipes + snappier min_seg | `data/brands/treebones/profile.json` |
+| Opt-in `viral_cut` densifies to ~0.75–1.85s cuts + SFX | `GenerateEDLRequest.viral_cut`, `apply_viral_cut_overrides`, `plan_sfx_hits` |
+| Whoosh/impact under bed (`adelay` + `amix`) | `sfx_pack` + `renderer` |
+| Cleared SFX overrides | `data/library/resources/sfx/{whoosh,impact}.wav` |
+
+Audit: `data/tool_sandbox/clean_build_v2/summary.json`.
+
 ## Housekeeping
 
 - Intermediate names (`*_unique_txt*`, `*_u`, `*_v2`, old `edl_batch*_grounded`) are disposable once a clean build succeeds.
-- Keep `data/tool_sandbox/clean_build/` as the audit trail for the latest ship set.
+- Keep `data/tool_sandbox/clean_build/` as the audit trail for pass 1; `clean_build_v2/` for pass 2.
 - Do not commit private media under `data/outputs` or `data/uploads`.
+- After changing `backend/renderer.py`, restart uvicorn (or use `--reload`) before trusting new encodes.
 
 ## Related skills
 

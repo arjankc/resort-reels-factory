@@ -38,16 +38,27 @@ All nine campaign samples: **1080×1920**, H.264/AAC, ~15s, no burned-in overlay
 |-----------|--------|
 | Coffee Outside **v2** | Re-cut with cup/coffee-station evidence; overlays include `Coffee outside` / `Slow sip`. Prefer v2 over v1 for posting. |
 | Take a Break **v2** | Clean nature/pool opener (no signage stack); hook `Step out of the routine`. Prefer v2 over v1 for posting. |
-| Music | All beds still need **commercial clearance** before IG/TikTok/FB — see [`social-posting-runbook.md`](./social-posting-runbook.md). |
+| Music | Dec 2026 **post queue** beds are cleared (operator confirmed). Other intake beds still need clearance before IG/TikTok/FB — see [`social-posting-runbook.md`](./social-posting-runbook.md). Scheduled drop: [`social-posting-log-dec-2026.md`](./social-posting-log-dec-2026.md). |
 
 Clean batch uniqueness (unchanged): `completed=9`, `unique_clips=51`, `unique_phrases=38`, `cross_reel_clip_reuse=0`.
+
+## Second pass (Dec 2026)
+
+| # | Master | Playable queue |
+|---|--------|----------------|
+| v2 01–09 | `data/outputs/edl_v2_0N_*.mp4` | `data/tool_sandbox/post_queue/04`–`12_*.mp4` (+ caption + cover) |
+
+Audit: `data/tool_sandbox/clean_build_v2/` — `completed=9`, `unique_clips=51`, `cross_reel_clip_reuse=0`, excludes pass-1 `used_clip_hashes`. Rebuild: `clean_build_reels.py --out clean_build_v2 --exclude-summary clean_build/summary.json --edl-prefix edl_v2 --include-images`. Pack: `python scripts/pack_post_queue.py` (forces `yuv420p`/TV + 48 kHz).
+
+Encode note: `backend/renderer.py` writes TV-range + 48 kHz; restart uvicorn (or `--reload`) after edits. Prefer `post_queue/` for Meta/TikTok uploads.
 
 ## Ops notes
 
 - Multi-bed uniqueness: `data/tool_sandbox/clean_build_reels.py`
+- Playable social pack: `scripts/pack_post_queue.py`
 - Single campaign: `scripts/produce_reel.py --brand treebones --vibe "…" --auto-clips --auto-audio --render --export-pack`
 - Engagement auto-select prefers `engagement_decor` evidence; Coffee Outside prefers cup/coffee-station evidence
 - Render jobs write `*_caption.txt` + `*_export.zip` (cover JPEG when FFmpeg extract succeeds)
-- **Post to social:** [`social-posting-runbook.md`](./social-posting-runbook.md) (music clearance, audible MP4, cover)
+- **Post to social:** [`social-posting-runbook.md`](./social-posting-runbook.md) (music clearance, audible MP4, cover); playable queue `data/tool_sandbox/post_queue/`; Dec 2026 schedule [`social-posting-log-dec-2026.md`](./social-posting-log-dec-2026.md)
 - Playbook: [`reel-production-playbook.md`](./reel-production-playbook.md)
 - Decisions: [`reel-batch-decisions.md`](./reel-batch-decisions.md)

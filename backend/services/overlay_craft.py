@@ -80,6 +80,19 @@ _ON_FRAME_TEXT_CUES = (
     " snaptik",
     "tiktok watermark",
     "instagram watermark",
+    # Editor / social export watermarks (Dec 2026 QA — CapCut IDs ship as failed posts)
+    "capcut",
+    "jostu_",
+    " - my day",
+    "- my day",
+)
+
+# Other venues / halls that are not Treebones — hard-exclude from publish shortlists.
+_FOREIGN_VENUE_CUES = (
+    "chisapani",
+    "seminar hall",
+    "seminar-hall",
+    "wedding hall exterior",
 )
 
 # Noun-phrase labels that describe the shot instead of telling a story beat.
@@ -143,6 +156,26 @@ def clip_has_on_frame_text(clip: ClipManifest | None) -> bool:
         return False
     blob = _evidence_blob(clip)
     return any(cue in blob for cue in _ON_FRAME_TEXT_CUES)
+
+
+def clip_is_foreign_venue(clip: ClipManifest | None) -> bool:
+    """True when analysis/filename points at a non-Treebones venue."""
+    if clip is None:
+        return False
+    blob = _evidence_blob(clip)
+    return any(cue in blob for cue in _FOREIGN_VENUE_CUES)
+
+
+def clip_is_publish_blocker(clip: ClipManifest | None) -> bool:
+    """Hard exclude: foreign venues or editor watermarks that survive polish."""
+    if clip is None:
+        return True
+    blob = _evidence_blob(clip)
+    if clip_is_foreign_venue(clip):
+        return True
+    if "capcut" in blob or "jostu_" in blob:
+        return True
+    return False
 
 
 def is_literal_scene_label(text: str) -> bool:
@@ -306,5 +339,53 @@ def vibe_suggests_coffee(vibe_cfg: dict) -> bool:
             "roastery",
             "espresso",
             "latte",
+        )
+    )
+
+
+def vibe_suggests_food(vibe_cfg: dict) -> bool:
+    """True when campaign points at dining / plate evidence."""
+    blob = _vibe_blob(vibe_cfg)
+    return any(
+        token in blob
+        for token in (
+            "food worth",
+            "slowing down for",
+            "canopy restaurant",
+            "stay for lunch",
+            "plate first",
+            "good food",
+        )
+    )
+
+
+def vibe_suggests_friends(vibe_cfg: dict) -> bool:
+    """True when campaign points at people / company beats."""
+    blob = _vibe_blob(vibe_cfg)
+    return any(
+        token in blob
+        for token in (
+            "friends and time",
+            "friends",
+            "time together",
+            "good company",
+            "with people",
+            "bring your people",
+        )
+    )
+
+
+def vibe_suggests_nature(vibe_cfg: dict) -> bool:
+    """True when campaign points at hillside / atmosphere nature."""
+    blob = _vibe_blob(vibe_cfg)
+    return any(
+        token in blob
+        for token in (
+            "nature and atmosphere",
+            "golden hour",
+            "weekend on the hillside",
+            "among the trees",
+            "hillside",
+            "fresh air",
         )
     )

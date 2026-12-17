@@ -474,6 +474,7 @@ class OllamaProvider(AIProvider):
         brand_id: str | None = None,
         audio_start_sec: float | None = None,
         avoid_clip_hashes: list[str] | None = None,
+        viral_cut: bool = False,
     ) -> EditDecisionList:
         del template_id
         text_model = self.settings.ollama_text_model
@@ -482,7 +483,7 @@ class OllamaProvider(AIProvider):
         await self._ensure_only(text_model)
         base_url = self.settings.ollama_base_url.rstrip("/")
         norm_vibe, vibe_cfg, brand = resolve_creative_direction(
-            vibe, brand_id=brand_id, settings=self.settings
+            vibe, brand_id=brand_id, settings=self.settings, viral_cut=viral_cut
         )
         brand_section = format_brand_context(brand)
         avoid_set = {h for h in (avoid_clip_hashes or []) if h}
@@ -595,7 +596,9 @@ class OllamaProvider(AIProvider):
                     status_code=502,
                 ) from exc
 
-            return reconcile_edl_draft(
+            from backend.services.edit_craft import attach_viral_sfx
+
+            edl = reconcile_edl_draft(
                 draft,
                 clips=clips,
                 audio=audio,
@@ -607,6 +610,13 @@ class OllamaProvider(AIProvider):
                 brand_id=brand_id,
                 avoid_clip_hashes=list(avoid_set),
                 audio_start_sec=audio_start_sec,
+            )
+            return attach_viral_sfx(
+                edl,
+                pacing=str(vibe_cfg.get("pacing") or "medium_cinematic"),
+                viral_cut=viral_cut or bool(vibe_cfg.get("viral_cut")),
+                drop_timestamp=audio.drop_timestamp,
+                audio_start_sec=float(audio_start_sec or 0.0),
             )
         finally:
             # Free the EDL pass model so the next vision batch can claim VRAM.

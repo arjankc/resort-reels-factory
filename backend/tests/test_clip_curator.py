@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from backend.schemas import ClipManifest, MediaUsageEntry, MediaUsageIndex
 from backend.services.clip_curator import default_shortlist_limit, shortlist_clips_for_vibe
+from backend.services.overlay_craft import clip_is_publish_blocker
 
 
 def _hash(seed: str) -> str:
@@ -152,6 +153,77 @@ def test_demotes_on_frame_text_clips() -> None:
     )
     assert len(picked) == 1
     assert picked[0].clip_hash == clean.clip_hash
+
+
+def test_excludes_foreign_venue_and_capcut() -> None:
+    clean = _clip("treebones-path", scene="nature", hook=7)
+    foreign = _clip("other-hall", scene="architecture", hook=10).model_copy(
+        update={"visual_summary": "Entrance to CHISAPANI SEMINAR HALL with floral arch."}
+    )
+    capcut = _clip("stolen-night", scene="nature", hook=10).model_copy(
+        update={
+            "visual_summary": "Night terrace with CapCut watermark ID: jostu_hotplace.",
+            "filename": "capcut_export.mp4",
+        }
+    )
+    assert clip_is_publish_blocker(foreign)
+    assert clip_is_publish_blocker(capcut)
+    picked = shortlist_clips_for_vibe(
+        [foreign, capcut, clean],
+        MediaUsageIndex(),
+        {"preferred_scenes": ["nature", "architecture"]},
+        target_duration=15,
+        limit=2,
+    )
+    assert clean.clip_hash in {c.clip_hash for c in picked}
+    assert foreign.clip_hash not in {c.clip_hash for c in picked}
+    assert capcut.clip_hash not in {c.clip_hash for c in picked}
+
+
+def test_coffee_demotes_food_without_cup() -> None:
+    food = _clip("plate-only", scene="food", hook=9).model_copy(
+        update={"visual_summary": "Top-down plated brunch omelet and potatoes."}
+    )
+    coffee = _clip("cup-table", scene="dining", hook=6).model_copy(
+        update={"visual_summary": "Outdoor table with a cup of coffee and tissue box."}
+    )
+    vibe_cfg = {
+        "template_name": "Treebones: Coffee Outside",
+        "preferred_scenes": ["dining", "nature", "food"],
+        "overlays": ["Coffee outside", "", "Slow sip"],
+        "hook_caption": "Coffee tastes better outside",
+    }
+    picked = shortlist_clips_for_vibe(
+        [food, coffee],
+        MediaUsageIndex(),
+        vibe_cfg,
+        target_duration=15,
+        limit=1,
+    )
+    assert picked[0].clip_hash == coffee.clip_hash
+
+
+def test_friends_prefers_people_over_food_plate() -> None:
+    food = _clip("shared-plate", scene="food", hook=9).model_copy(
+        update={"visual_summary": "Gourmet plates on a granite table."}
+    )
+    people = _clip("guests-laugh", scene="people", hook=7).model_copy(
+        update={"visual_summary": "Friends laughing together on the hillside deck."}
+    )
+    vibe_cfg = {
+        "template_name": "Treebones: Friends and Time Together",
+        "preferred_scenes": ["people", "dining", "food", "nature"],
+        "overlays": ["Good company", "", "Time together"],
+        "hook_caption": "Time well spent",
+    }
+    picked = shortlist_clips_for_vibe(
+        [food, people],
+        MediaUsageIndex(),
+        vibe_cfg,
+        target_duration=15,
+        limit=1,
+    )
+    assert picked[0].clip_hash == people.clip_hash
 
 
 def test_enforces_limit_and_scene_diversity() -> None:

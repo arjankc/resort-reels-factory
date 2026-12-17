@@ -75,6 +75,7 @@ class AIProvider(ABC):
         template_id: str | None = None,
         brand_id: str | None = None,
         avoid_clip_hashes: list[str] | None = None,
+        viral_cut: bool = False,
     ) -> EditDecisionList:
         """Generate a beat-aligned, validated EditDecisionList."""
 

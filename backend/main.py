@@ -343,6 +343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 payload.vibe,
                 brand_id=payload.brand_id,
                 settings=state.settings,
+                viral_cut=bool(payload.viral_cut),
             )
             avoid_set = {h for h in payload.avoid_clip_hashes if h}
             clips = shortlist_clips_for_vibe(
@@ -432,6 +433,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 brand_id=payload.brand_id,
                 avoid_clip_hashes=payload.avoid_clip_hashes,
                 audio_start_sec=audio_start,
+                viral_cut=bool(payload.viral_cut),
             )
         except ProviderError as exc:
             tracker.complete(operation_id=op_id, success=False, message=str(exc), error=str(exc))

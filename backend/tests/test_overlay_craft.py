@@ -7,6 +7,8 @@ from backend.services.edl_service import is_weak_overlay_text, sanitize_story_co
 from backend.services.overlay_craft import (
     apply_overlay_craft,
     clip_has_on_frame_text,
+    clip_is_foreign_venue,
+    clip_is_publish_blocker,
     extract_named_subjects,
     is_literal_scene_label,
     library_looks_like_engagement,
@@ -41,6 +43,25 @@ def _seg(clip: ClipManifest, text: str) -> EDLSegment:
         overlay_text=text,
         text_position="top",
     )
+
+
+def test_capcut_and_foreign_venue_blockers() -> None:
+    capcut = _clip(
+        3,
+        tag="nature",
+        summary="Rooftop night view with CapCut logo overlay ID: jostu_hotplace.",
+        filename="night.mp4",
+    )
+    hall = _clip(
+        4,
+        tag="architecture",
+        summary="Doorway into CHISAPANI SEMINAR HALL decorated for an event.",
+        filename="hall.mp4",
+    )
+    assert clip_has_on_frame_text(capcut)
+    assert clip_is_publish_blocker(capcut)
+    assert clip_is_foreign_venue(hall)
+    assert clip_is_publish_blocker(hall)
 
 
 def test_signage_and_literal_labels() -> None:
